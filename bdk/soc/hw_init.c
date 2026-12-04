@@ -468,8 +468,15 @@ void hw_init()
 #endif
 }
 
+#ifdef BDK_HW_EXTRA_DEINIT
+__attribute__((weak)) void hw_display_external_end(void) {}
+#endif
+
 void hw_deinit(bool keep_display)
 {
+#ifdef BDK_HW_EXTRA_DEINIT
+	hw_display_external_end();
+#endif
 	// Seamless display or display power off.
 	if (!keep_display)
 	{
