@@ -3108,7 +3108,7 @@ static void gui_tv_service(void)
         }
         tv.mirrored = true;
         gui_tv_screen_configure();
-        gui_bt_pair_dock_start();
+        gui_bt_pair_show();
         return;
     }
 
@@ -3126,6 +3126,7 @@ static void gui_tv_service(void)
     if ((s32)(now - tv.retry_at) < 0)
         return;
 
+    gui_bt_pair_dock_start();
     _begin();
 }
 

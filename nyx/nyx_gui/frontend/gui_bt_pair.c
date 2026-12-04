@@ -59,6 +59,7 @@ static void _popup_update(void)
     switch (gui_bt_state())
     {
     case BT_READY:      state = "Paired"; break;
+    case BT_FAILED:     state = "Radio error"; break;
     case BT_CONNECTING: state = "Connecting..."; break;
     case BT_SECURING:   state = "Securing..."; break;
     case BT_CHANNELS:   state = "Setting Channels..."; break;
@@ -234,8 +235,16 @@ void gui_bt_pair_dock_start(void)
     service_connect_at = 0;
 
     if (!service_task)
-        service_task = lv_task_create(service_tick, 5, LV_TASK_PRIO_HIGH, NULL);
+        service_task = lv_task_create(service_tick, 1, LV_TASK_PRIO_HIGHEST, NULL);
+    else
+    {
+        lv_task_set_period(service_task, 1);
+        lv_task_set_prio(service_task, LV_TASK_PRIO_HIGHEST);
+    }
+}
 
+void gui_bt_pair_show(void)
+{
     if (!gui_bt_pair_active())
         _popup_open();
 }
