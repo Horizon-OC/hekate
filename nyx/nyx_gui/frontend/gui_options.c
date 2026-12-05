@@ -2154,6 +2154,20 @@ static lv_res_t _bpmp_clock_action(lv_obj_t *ddlist)
 	return LV_RES_OK;
 }
 
+static const u8 sd_oc_opt_vals[] = { 0, 1, 2, 3, 4, 5 };
+
+static lv_res_t _sd_oc_action(lv_obj_t *ddlist)
+{
+	u32 idx = lv_ddlist_get_selected(ddlist);
+	if (idx >= sizeof(sd_oc_opt_vals))
+		idx = 0;
+
+	h_cfg.sd_overclock = sd_oc_opt_vals[idx];
+	create_config_entry();
+
+	return LV_RES_OK;
+}
+
 static void _create_tab_options_advanced(lv_theme_t *th, lv_obj_t *parent)
 {
 	lv_page_set_scrl_layout(parent, LV_LAYOUT_OFF);
@@ -2342,20 +2356,50 @@ static void _create_tab_options_advanced(lv_theme_t *th, lv_obj_t *parent)
 	lv_line_set_style(line_sep, th->line.decor);
 	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
 
-	lv_obj_t *btn_disp_timing = lv_btn_create(h4, NULL);
-	lv_obj_t *label_btn_disp = lv_label_create(btn_disp_timing, NULL);
-	lv_btn_set_fit(btn_disp_timing, true, true);
-	lv_label_set_static_text(label_btn_disp, SYMBOL_REFRESH" Display Timing");
-	lv_obj_align(btn_disp_timing, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 8);
-	lv_btn_set_action(btn_disp_timing, LV_BTN_ACTION_CLICK, _display_timing_action);
+	lv_obj_t *label_sd = lv_label_create(h4, NULL);
+	lv_label_set_static_text(label_sd, SYMBOL_SD" SD Overclock");
+	lv_obj_set_style(label_sd, th->label.prim);
+	lv_obj_align(label_sd, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 8);
 
-	lv_obj_t *label_disp_hint = lv_label_create(h4, NULL);
-	lv_label_set_recolor(label_disp_hint, true);
-	lv_label_set_static_text(label_disp_hint,
-		"Times the display controller's frames.\n"
-		"#C7EA46 Measures the controller, not the panel.#");
-	lv_obj_set_style(label_disp_hint, &hint_small_style);
-	lv_obj_align(label_disp_hint, btn_disp_timing, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
+	lv_obj_t *ddlist_sd = lv_ddlist_create(h4, NULL);
+	lv_ddlist_set_draw_arrow(ddlist_sd, true);
+	lv_ddlist_set_options(ddlist_sd,
+		"Do not override (Default)   \n"
+		"SDR125   \n"
+		"SDR142   \n"
+		"SDR166   \n"
+		"SDR200   \n"
+		"DDR208   ");
+
+	u32 sd_sel = 0;
+	for (u32 i = 0; i < sizeof(sd_oc_opt_vals); i++)
+	{
+		if (sd_oc_opt_vals[i] == h_cfg.sd_overclock)
+		{
+			sd_sel = i;
+			break;
+		}
+	}
+	lv_ddlist_set_selected(ddlist_sd, sd_sel);
+	lv_obj_align(ddlist_sd, label_sd, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 4, 0);
+	lv_ddlist_set_action(ddlist_sd, _sd_oc_action);
+	lv_obj_set_top(ddlist_sd, true);
+
+	if (hekate_bg)
+	{
+		lv_ddlist_set_style(ddlist_sd, LV_DDLIST_STYLE_BG, &ddlist_transp_bg);
+		lv_ddlist_set_style(ddlist_sd, LV_DDLIST_STYLE_BGO, &ddlist_transp_bg);
+		lv_ddlist_set_style(ddlist_sd, LV_DDLIST_STYLE_PR, &ddlist_transp_sel);
+		lv_ddlist_set_style(ddlist_sd, LV_DDLIST_STYLE_SEL, &ddlist_transp_sel);
+	}
+
+	lv_obj_t *label_sd_hint = lv_label_create(h4, NULL);
+	lv_label_set_recolor(label_sd_hint, true);
+	lv_label_set_static_text(label_sd_hint,
+		"SD card overclock applied on next boot.\n"
+		"#FF8000 May be unstable, use at your own risk.#");
+	lv_obj_set_style(label_sd_hint, &hint_small_style);
+	lv_obj_align(label_sd_hint, label_sd, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
 
 	lv_obj_align(h4, h3, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI / 2, 0);
 }

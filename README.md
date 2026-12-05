@@ -7,6 +7,8 @@ It contains:
  - Docked support
  - Bluetooth support
  - Seamless UX
+ - SDMMC overclock support for resiliant cards (SDR125/SDR142/SDR166/SDR200 custom)
+   - in my testing my sd express card, SDR200 seems to be the limit
  
 # hekate - Nyx
 

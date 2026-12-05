@@ -2584,6 +2584,18 @@ static lv_res_t _create_window_sdcard_info_status(lv_obj_t *btn)
 	case SD_UHS_SDR82:
 		strcat(txt_buf, "SDR82");
 		break;
+	case SD_UHS_SDR125:
+		strcat(txt_buf, "SDR125");
+		break;
+	case SD_UHS_SDR142:
+		strcat(txt_buf, "SDR142");
+		break;
+	case SD_UHS_SDR166:
+		strcat(txt_buf, "SDR166");
+		break;
+	case SD_UHS_SDR200:
+		strcat(txt_buf, "SDR200");
+		break;
 	case SD_UHS_SDR104:
 		strcat(txt_buf, "SDR104");
 		break;

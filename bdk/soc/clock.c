@@ -794,6 +794,24 @@ static int _clock_sdmmc_config_clock_host(u32 *pclock, u32 id, u32 clock)
 		divisor = CLK_SRC_DIV(1);
 		break;
 
+	case 250000:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 249600;
+		divisor = CLK_SRC_DIV(4);
+		break;
+
+	case 285000:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 285257;
+		divisor = CLK_SRC_DIV(3.5);
+		break;
+
+	case 333000:
+		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
+		*pclock = 332800;
+		divisor = CLK_SRC_DIV(3);
+		break;
+
 #ifdef BDK_SDMMC_UHS_DDR200_SUPPORT
 	case 400000:
 		source = SDMMC_CLOCK_SRC_PLLC4_OUT0;
@@ -801,6 +819,12 @@ static int _clock_sdmmc_config_clock_host(u32 *pclock, u32 id, u32 clock)
 		divisor = CLK_SRC_DIV(2.5);
 		break;
 #endif
+
+	case 408000:
+		source = SDMMC_CLOCK_SRC_PLLP_OUT0;
+		*pclock = 408000;
+		divisor = CLK_SRC_DIV(1);
+		break;
 	}
 
 	_clock_sdmmc_table[id].clock  = clock;
@@ -901,6 +925,26 @@ void clock_sdmmc_get_card_clock_div(u32 *pclock, u16 *pdivisor, u32 type)
 
 	case SDHCI_TIMING_UHS_SDR82:
 		*pclock = 164000;
+		*pdivisor = 1;
+		break;
+
+	case SDHCI_TIMING_UHS_SDR125:
+		*pclock = 250000;
+		*pdivisor = 1;
+		break;
+
+	case SDHCI_TIMING_UHS_SDR142:
+		*pclock = 285000;
+		*pdivisor = 1;
+		break;
+
+	case SDHCI_TIMING_UHS_SDR166:
+		*pclock = 333000;
+		*pdivisor = 1;
+		break;
+
+	case SDHCI_TIMING_UHS_SDR200:
+		*pclock = 408000;
 		*pdivisor = 1;
 		break;
 

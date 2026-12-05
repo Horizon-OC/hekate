@@ -2,7 +2,7 @@
 setlocal
 
 rem Deploy the built hekate payload and Nyx to the SD card on drive E:.
-set "SD=E:"
+set "SD=I:"
 set "ROOT=%~dp0"
 set "HEKATE=%ROOT%output\hekate.bin"
 set "NYX=%ROOT%output\nyx.bin"

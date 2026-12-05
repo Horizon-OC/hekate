@@ -22,11 +22,7 @@
 #include <libs/fatfs/ff.h>
 #include <mem/heap.h>
 
-#ifndef BDK_SDMMC_UHS_DDR200_SUPPORT
 #define SD_DEFAULT_SPEED SD_UHS_SDR104
-#else
-#define SD_DEFAULT_SPEED SD_UHS_DDR208
-#endif
 
 static bool sd_mounted = false;
 static bool sd_init_done = false;
@@ -83,6 +79,36 @@ u32 sd_get_mode()
 	return sd_mode;
 }
 
+void sd_set_oc_mode(u32 oc)
+{
+	switch (oc)
+	{
+	case 1:
+		sd_mode = SD_UHS_SDR125;
+		break;
+	case 2:
+		sd_mode = SD_UHS_SDR142;
+		break;
+	case 3:
+		sd_mode = SD_UHS_SDR166;
+		break;
+	case 4:
+		sd_mode = SD_UHS_SDR200;
+		break;
+	case 5:
+#ifdef BDK_SDMMC_UHS_DDR200_SUPPORT
+		sd_mode = SD_UHS_DDR208;
+		break;
+#else
+		sd_mode = SD_DEFAULT_SPEED;
+		break;
+#endif
+	default:
+		sd_mode = SD_DEFAULT_SPEED; // SDR104
+		break;
+	}
+}
+
 int sd_init_retry(bool power_cycle)
 {
 	u32 bus_width = SDMMC_BUS_WIDTH_4;
@@ -116,6 +142,22 @@ int sd_init_retry(bool power_cycle)
 
 	case SD_UHS_SDR82:
 		type = SDHCI_TIMING_UHS_SDR82;
+		break;
+
+	case SD_UHS_SDR125:
+		type = SDHCI_TIMING_UHS_SDR125;
+		break;
+
+	case SD_UHS_SDR142:
+		type = SDHCI_TIMING_UHS_SDR142;
+		break;
+
+	case SD_UHS_SDR166:
+		type = SDHCI_TIMING_UHS_SDR166;
+		break;
+
+	case SD_UHS_SDR200:
+		type = SDHCI_TIMING_UHS_SDR200;
 		break;
 
 	case SD_UHS_SDR104:
