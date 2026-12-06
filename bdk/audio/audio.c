@@ -145,6 +145,7 @@ static void _audio_clocks_setup(void)
 
     (void)lock;
 
+    /* EXTPERIPH1 -> AUD_MCLK: PLLP_OUT0 (408MHz), n=32 => 24MHz (1024 * 23437.5Hz). */
     CLOCK(CLK_RST_CONTROLLER_RST_DEV_V_SET) = BIT(CLK_V_EXTPERIPH1);
     CLOCK(CLK_RST_CONTROLLER_CLK_ENB_V_CLR) = BIT(CLK_V_EXTPERIPH1);
     usleep(2);
@@ -222,7 +223,7 @@ static void _codec_playback_setup(bool use_bclk_pll)
     static const struct { u8 pr; u8 reg; u16 val; } kHosInit[] = {
         { 1, 0x1B, 0x0200 }, { 0, 0xFA, 0x3E01 }, { 0, 0x73, 0x8814 },
         { 1, 0x1D, 0x0347 }, { 1, 0x3D, 0x3600 }, { 1, 0x12, 0x0AA8 },
-        { 1, 0x14, 0x8AAA }, { 1, 0x20, 0x6110 }, { 1, 0x23, 0x0804 },
+        { 1, 0x14, 0x8AAA }, { 1, 0x20, 0x6110 }, { 1, 0x21, 0xE0E0 }, { 1, 0x23, 0x1804 },
         { 0, 0x70, 0x8000 }, { 0, 0x71, 0x8000 }, { 0, 0xBD, 0x4000 },
         { 0, 0xBE, 0x8000 }, { 0, 0xC0, 0x8400 }, { 0, 0xC2, 0x0004 },
         { 0, 0xBB, 0x0000 }, { 0, 0xFB, 0x0000 }, { 0, 0x8D, 0xA800 },
@@ -230,7 +231,7 @@ static void _codec_playback_setup(bool use_bclk_pll)
         { 0, 0x01, 0x8484 }, { 0, 0x4A, 0x0004 }, { 0, 0x48, 0xE800 },
         { 0, 0x49, 0x2800 }, { 0, 0x19, 0x0000 }, { 0, 0x4E, 0x0000 },
         { 0, 0x51, 0x0000 }, { 0, 0x4F, 0x01FE }, { 0, 0x52, 0x01FE },
-        { 0, 0x02, 0x1111 }, { 0, 0x45, 0xC000 }, { 0, 0x2A, 0x1414 },
+        { 0, 0x02, 0xC8C8 }, { 0, 0x45, 0xC000 }, { 0, 0x2A, 0x1414 },
         { 1, 0x90, 0x2000 }, { 1, 0x91, 0x1000 }, { 0, 0x8F, 0x1100 },
         { 0, 0x90, 0x0646 }, { 1, 0x37, 0xFC00 }, { 0, 0x91, 0x0C00 },
         { 0, 0x0D, 0x5000 }, { 0, 0x0E, 0x0000 }, { 0, 0x3C, 0x007F },
@@ -263,7 +264,7 @@ static void _codec_playback_setup(bool use_bclk_pll)
 
     _codec_rmw(0x61, 0xFFFF, 0x1800);
     msleep(10);
-    _codec_w(0x01, 0x0000);
+    _codec_w(0x01, 0xC8C8);
 
     _codec_w(0x90, 0x0646);
     _codec_pr_w(0x37, 0xFC00);
@@ -282,9 +283,38 @@ static void _codec_playback_setup(bool use_bclk_pll)
     _codec_rmw(0x61, 0xFFFF, 0x0001);
     _codec_rmw(0x65, 0xFFFF, 0x3000);
     _codec_rmw(0x66, 0xFFFF, 0xC000);
-    _codec_w(0x01, 0x0000);
-
+    /* Keep outputs muted during setup to avoid pop/crackle. */
+    _codec_w(0x01, 0xC8C8);
+    _codec_w(0x02, 0xC8C8);
     _codec_w(0x19, 0xAFAF);
+
+    /* L4T / Switch EQ + DRC (odin). */
+    _codec_pr_w(0xa0, 0xed87);
+    _codec_pr_w(0xa1, 0x0000);
+    _codec_pr_w(0xa2, 0xc5e9);
+    _codec_pr_w(0xa3, 0x1a98);
+    _codec_pr_w(0xa4, 0x1d2c);
+    _codec_pr_w(0xa5, 0xc882);
+    _codec_pr_w(0xa6, 0x1c10);
+    _codec_pr_w(0xa7, 0x01f4);
+    _codec_pr_w(0xa8, 0xe904);
+    _codec_pr_w(0xa9, 0x1c10);
+    _codec_pr_w(0xaa, 0x01f4);
+    _codec_pr_w(0xab, 0xe904);
+    _codec_pr_w(0xac, 0x1c10);
+    _codec_pr_w(0xad, 0x01f4);
+    _codec_pr_w(0xae, 0x1c10);
+    _codec_pr_w(0xaf, 0x01f4);
+    _codec_pr_w(0xb0, 0x1fb4);
+    _codec_pr_w(0xb1, 0x004b);
+    _codec_pr_w(0xb2, 0x1fb4);
+    _codec_pr_w(0xb3, 0x0800);
+    _codec_pr_w(0xb4, 0x0800);
+    _codec_w(0xb1, 0x00c1);
+    _codec_w(0xb0, 0x6041);
+    _codec_w(0xb5, 0x1f80);
+    _codec_w(0xb6, 0x0480);
+    _codec_w(0xb4, 0x6b30);
 
     _codec_rmw(0x63, 0xFFFF, 0x00E0);
     _codec_rmw(0x65, 0xFFFF, 0xC000);
@@ -310,12 +340,6 @@ static void _codec_playback_setup(bool use_bclk_pll)
     _codec_rmw(0x8E, (u16)~0x0004u, 0x0000);
 }
 
-void audio_mute_all(void)
-{
-    _codec_rmw(0x02, 0xFFFF, 0x8080);
-    _codec_rmw(0x01, 0xFFFF, 0x8080);
-}
-
 static bool _fifo_write_word(u32 word)
 {
     u32 deadline = get_tmr_us() + 5000u;
@@ -327,12 +351,32 @@ static bool _fifo_write_word(u32 word)
     return true;
 }
 
+static void _admaif_tx_stop(void)
+{
+    if (!(APE(ADMAIF_CH0_TX_ENABLE) & 1))
+        return;
+
+    for (u32 i = 0; i < 64; i++) {
+        if (!_fifo_write_word(0))
+            break;
+    }
+    msleep(10);
+    APE(ADMAIF_CH0_TX_ENABLE) = 0;
+    APE(ADMAIF_CH0_TX_FIFO_CTRL) &= ~ADMAIF_TX_FIFO_CTRL_PIO;
+}
+
+void audio_mute_all(void)
+{
+    _codec_rmw(0x02, 0xFFFF, 0x8080);
+    _codec_rmw(0x01, 0xFFFF, 0x8080);
+    _admaif_tx_stop();
+}
+
 bool audio_play_pcm(const s16 *samples, u32 frames)
 {
     if (!samples || frames == 0)
         return false;
 
-    APE(ADMA_CH0_CMD) = 0;
     APE(ADMAIF_CH0_TX_FIFO_CTRL) |= ADMAIF_TX_FIFO_CTRL_PIO;
     APE(AXBAR_I2S1_RX) = AXBAR_SRC_ADMAIF1;
     APE(ADMAIF_CH0_TX_ENABLE) = 1;
@@ -343,13 +387,10 @@ bool audio_play_pcm(const s16 *samples, u32 frames)
             goto timeout;
     }
 
-    APE(ADMAIF_CH0_TX_ENABLE) = 0;
-    APE(ADMAIF_CH0_TX_FIFO_CTRL) &= ~ADMAIF_TX_FIFO_CTRL_PIO;
     return true;
 
 timeout:
-    APE(ADMAIF_CH0_TX_ENABLE) = 0;
-    APE(ADMAIF_CH0_TX_FIFO_CTRL) &= ~ADMAIF_TX_FIFO_CTRL_PIO;
+    _admaif_tx_stop();
     audio_mute_all();
     return false;
 }
@@ -418,11 +459,6 @@ void audio_init(void)
 
     _audio_clocks_setup();
 
-    /* AUD_MCLK pad drive strength */
-    PMC(APBDEV_PMC_CLK_OUT_CNTRL) |= PMC_CLK_OUT_CNTRL_CLK1_SRC_SEL(OSC_CAR) | PMC_CLK_OUT_CNTRL_CLK1_FORCE_EN;
-    PINMUX_AUX(PINMUX_AUX_AUD_MCLK) = PINMUX_PULL_NONE;
-    APB_MISC(APB_MISC_GP_AUD_MCLK_CFGPADCTRL) = (APB_MISC(APB_MISC_GP_AUD_MCLK_CFGPADCTRL) & ~((0x1Fu << 20) | (0x1Fu << 12))) | (0x10u << 20) | (0x10u << 12);
-
     _i2s_port_setup(&kI2sPorts[0]);
     _codec_playback_setup(false);
     audio_mute_all();
@@ -468,7 +504,7 @@ void audio_set_sample_rate(u32 rate)
     if (rate == 0)
         rate = RST_RATE_HZ;
 
-    /* MCLK = 1024 * rate */
+    /* MCLK = 1024 * rate from PLLP_OUT0 (408MHz). out = 408MHz*2/(n+2) */
     u32 mclk = rate * 1024u;
     u32 mdiv = 408000000u / mclk;
     if (mdiv < 2)

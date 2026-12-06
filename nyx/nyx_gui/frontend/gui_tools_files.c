@@ -641,7 +641,7 @@ static void _fm_play_wav(void)
 	fm_pb_channels = channels;
 	fm_pb_sample_rate = sample_rate;
 	fm_pb_frame_size = channels * (bits / 8);
-	fm_pb_chunk_frames = 2048;
+	fm_pb_chunk_frames = 4096;
 	fm_pb_raw = malloc(fm_pb_chunk_frames * fm_pb_frame_size);
 	fm_pb_pcm = malloc(fm_pb_chunk_frames * 2 * sizeof(s16));
 	fm_pb_in_buf = malloc(8192 * 2 * sizeof(s16));
@@ -756,8 +756,7 @@ static void _fm_pb_task(void *unused)
 	fm_pb_played += frames;
 	fm_pb_remaining -= frames * fm_pb_frame_size;
 
-	/* Minimal UI update. */
-	if (fm_player_lbl)
+	if (fm_player_lbl && ((fm_pb_played / fm_pb_chunk_frames) % 4u) == 0)
 		lv_task_handler();
 }
 
