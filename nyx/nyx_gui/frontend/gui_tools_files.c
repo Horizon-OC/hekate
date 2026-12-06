@@ -654,7 +654,7 @@ static void _fm_play_wav(void)
 	fm_pb_lp_l = 0;
 	fm_pb_lp_r = 0;
 
-	fm_pb_task = lv_task_create(_fm_pb_task, 10, LV_TASK_PRIO_MID, NULL);
+	fm_pb_task = lv_task_create(_fm_pb_task, 10, LV_TASK_PRIO_HIGH, NULL);
 }
 
 static void _fm_pb_cleanup(void)

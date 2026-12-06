@@ -55,7 +55,7 @@
 #define I2S1_CLK_SRC    ((0u << 29) | I2S1_MASTER_CLKEN | 0x9Eu)
 #define I2S1_BCLK_HZ    (PLLA_OUT0_HZ / 80u)
 #define I2S1_BITCNT     0x0000001Fu
-#define CODEC_ADDA_CLK  0x1114u
+#define CODEC_ADDA_CLK  0x3114u /* MCLK=1024*fs (pre_div=4), 64fs BCLK, 16-bit I2S1 */
 #define I2S1_CTRL_MASTER   BIT(10)
 #define I2S1_CTRL_VAL      0x10000403u
 
@@ -176,7 +176,7 @@ static void _audio_clocks_setup(void)
         | (0x10u << 20) | (0x10u << 12);
 }
 
-static void _i2s_port_setup(const i2s_port_t *p)
+static void _i2s_port_setup(const i2s_port_t *p, u32 clk_src_val)
 {
     PINMUX_AUX(p->pmx_fs)   = PINMUX_DRIVE_4X | PINMUX_PULL_DOWN;
     PINMUX_AUX(p->pmx_sclk) = PINMUX_DRIVE_4X | PINMUX_PULL_DOWN;
@@ -184,7 +184,7 @@ static void _i2s_port_setup(const i2s_port_t *p)
     PINMUX_AUX(p->pmx_din)  = PINMUX_DRIVE_4X | PINMUX_INPUT_ENABLE |
                               PINMUX_TRISTATE | PINMUX_PULL_DOWN;
 
-    CLOCK(p->clk_src) = I2S1_CLK_SRC;
+    CLOCK(p->clk_src) = clk_src_val;
     usleep(2);
 
     APE(I2S_CG(p->base)) = 0;
@@ -459,7 +459,7 @@ void audio_init(void)
 
     _audio_clocks_setup();
 
-    _i2s_port_setup(&kI2sPorts[0]);
+    _i2s_port_setup(&kI2sPorts[0], I2S1_CLK_SRC);
     _codec_playback_setup(false);
     audio_mute_all();
 
@@ -499,6 +499,64 @@ void audio_switch_output(audio_output_t out)
     }
 }
 
+static void _codec_set_pll_from_bclk(u32 bclk_hz, u32 sysclk_hz)
+{
+    if (!bclk_hz || !sysclk_hz)
+        return;
+
+    u32 k = (100000000u / sysclk_hz);
+    if (k < 2)
+        k = 2;
+    k -= 2;
+    if (k > 0x1Fu)
+        k = 0x1Fu;
+
+    bool found = false;
+    u32 n = 0;
+    u32 m = 0;
+    bool bypass = false;
+
+    for (u32 n_t = 0; n_t <= 0x1FFu && !found; n_t++) {
+        u32 in_t = bclk_hz / (k + 2u);
+        u32 pll_out = sysclk_hz / (n_t + 2u);
+        if (!in_t || !pll_out)
+            continue;
+        if (in_t == pll_out) {
+            bypass = true;
+            n = n_t;
+            found = true;
+            break;
+        }
+        for (u32 m_t = 0; m_t <= 0xFu; m_t++) {
+            u32 out_t = in_t / (m_t + 2u);
+            if (out_t == pll_out) {
+                bypass = false;
+                n = n_t;
+                m = m_t;
+                found = true;
+                break;
+            }
+        }
+    }
+
+    if (!found)
+        return;
+
+    /* Power on PLL (PWR_ANLG2 bit 9). */
+    _codec_rmw(0x64, 0xFFFF, (u16)(1u << 9));
+
+    /* Select PLL1 source = BCLK1 */
+    _codec_rmw(0x80, (u16)~((3u << 14) | (3u << 12)), (u16)((1u << 14) | (1u << 12)));
+    /* PLL_CTRL1: N[15:7], K[4:0]. */
+    _codec_w(0x81, (u16)((n << 7) | (k & 0x1Fu)));
+    /* PLL_CTRL2: M[15:12], M_BP[11]. */
+    _codec_w(0x82, (u16)((bypass ? 0u : m) << 12) | (u16)(bypass ? (1u << 11) : 0u));
+    /* Enable PLL. */
+    _codec_rmw(0x80, 0xFFFF, 0x1000);
+    msleep(10);
+    _codec_rmw(0x80, 0xFFFF, 0x5000);
+}
+
 void audio_set_sample_rate(u32 rate)
 {
     if (rate == 0)
@@ -513,7 +571,7 @@ void audio_set_sample_rate(u32 rate)
     if (mn > 0xFFu)
         mn = 0xFFu;
 
-    /* configure the clock */
+    /* Configure EXTPERIPH1 (MCLK). */
     CLOCK(CLK_RST_CONTROLLER_RST_DEV_V_SET) = BIT(CLK_V_EXTPERIPH1);
     CLOCK(CLK_RST_CONTROLLER_CLK_ENB_V_CLR) = BIT(CLK_V_EXTPERIPH1);
     usleep(2);
@@ -524,7 +582,7 @@ void audio_set_sample_rate(u32 rate)
     CLOCK(CLK_RST_CONTROLLER_RST_DEV_V_CLR) = BIT(CLK_V_EXTPERIPH1);
     (void)CLOCK(CLK_RST_CONTROLLER_RST_DEV_V_SET);
 
-    /* I2S BCLK = rate * 64 */
+    /* I2S BCLK = rate * 64 from PLLA_OUT0 (120MHz). */
     u32 bclk = rate * 64u;
     u32 bdiv = PLLA_OUT0_HZ / bclk;
     if (bdiv < 2)
@@ -533,6 +591,15 @@ void audio_set_sample_rate(u32 rate)
     if (bn > 0xFFu)
         bn = 0xFFu;
 
-    CLOCK(CLK_RST_CONTROLLER_CLK_SOURCE_I2S1) = (0u << 29) | I2S1_MASTER_CLKEN | bn;
-    usleep(2);
+    /* Reinit I2S1 at the requested BCLK */
+    _i2s_port_setup(&kI2sPorts[0], (0u << 29) | I2S1_MASTER_CLKEN | bn);
+
+    /* Lock codec sysclk to actual BCLK  */
+    u32 bclk_actual = (PLLA_OUT0_HZ * 2u) / (bn + 2u);
+    u32 sysclk = bclk_actual * 4u;
+    _codec_set_pll_from_bclk(bclk_actual, sysclk);
+
+    /* sysclk = 256*fs, 64fs BCLK, 16-bit I2S1. */
+    _codec_rmw(0x73, (u16)~((1u << 15) | (7u << 12)), (u16)(0u << 12));
+    _codec_rmw(0x70, (u16)~0x000Cu, 0x0000); /* I2S1 data length = 16-bit */
 }
