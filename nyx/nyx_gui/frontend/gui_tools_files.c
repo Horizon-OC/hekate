@@ -70,6 +70,31 @@ static lv_indev_t *fm_press_indev = NULL;
 static bool fm_press_pending = false;
 static bool fm_press_fired = false;
 static lv_obj_t *fm_view_win = NULL;
+static lv_obj_t *fm_player_bg = NULL;
+static lv_obj_t *fm_player_win = NULL;
+static lv_obj_t *fm_player_lbl = NULL;
+static lv_obj_t *fm_pb_vol_lbl = NULL;
+static bool fm_player_cancel = false;
+
+static FIL *fm_pb_fp = NULL;
+static u8 *fm_pb_raw = NULL;
+static s16 *fm_pb_pcm = NULL;
+static s16 *fm_pb_in_buf = NULL;
+static u32 fm_pb_remaining = 0;
+static double fm_pb_src_pos = 0;
+static size_t fm_pb_in_base = 0;
+static size_t fm_pb_in_count = 0;
+static double fm_pb_lp_l = 0;
+static double fm_pb_lp_r = 0;
+static u32 fm_pb_frame_size = 0;
+static u32 fm_pb_chunk_frames = 2048;
+static u32 fm_pb_played = 0;
+static bool fm_pb_ok = true;
+static int fm_pb_bits = 16;
+static int fm_pb_channels = 2;
+static u32 fm_pb_sample_rate = 44100;
+static int fm_pb_volume_pct = 50;
+static lv_task_t *fm_pb_task = NULL;
 static lv_obj_t *fm_view_ta = NULL;
 static lv_obj_t *fm_view_kb = NULL;
 static char fm_view_path[FM_PATH_SIZE];
@@ -375,6 +400,367 @@ static bool _fm_is_text(const char *name)
 	return false;
 }
 
+static bool _fm_is_wav(const char *name)
+{
+	return _fm_ext_is(name, "wav");
+}
+
+static void _fm_play_wav(void);
+static void _fm_pb_task(void *unused);
+static void _fm_pb_cleanup(void);
+
+static void _fm_play_wav_task(void *unused)
+{
+	_fm_play_wav();
+}
+
+static void _fm_update_vol_label(void)
+{
+	if (fm_pb_vol_lbl)
+	{
+		char vtxt[16];
+		s_printf(vtxt, "Vol: %d%%", fm_pb_volume_pct);
+		lv_label_set_text(fm_pb_vol_lbl, vtxt);
+	}
+}
+
+static lv_res_t _fm_vol_down100(lv_obj_t *btn)
+{
+	fm_pb_volume_pct -= 100;
+	if (fm_pb_volume_pct < 0) fm_pb_volume_pct = 0;
+	_fm_update_vol_label();
+	return LV_RES_OK;
+}
+
+static lv_res_t _fm_vol_down10(lv_obj_t *btn)
+{
+	fm_pb_volume_pct -= 10;
+	if (fm_pb_volume_pct < 0) fm_pb_volume_pct = 0;
+	_fm_update_vol_label();
+	return LV_RES_OK;
+}
+
+static lv_res_t _fm_vol_up10(lv_obj_t *btn)
+{
+	fm_pb_volume_pct += 10;
+	if (fm_pb_volume_pct > 10000) fm_pb_volume_pct = 10000;
+	_fm_update_vol_label();
+	return LV_RES_OK;
+}
+
+static lv_res_t _fm_vol_up100(lv_obj_t *btn)
+{
+	fm_pb_volume_pct += 100;
+	if (fm_pb_volume_pct > 10000) fm_pb_volume_pct = 10000;
+	_fm_update_vol_label();
+	return LV_RES_OK;
+}
+
+static lv_res_t _fm_volume_action(lv_obj_t *slider)
+{
+	fm_pb_volume_pct = lv_slider_get_value(slider);
+	return LV_RES_OK;
+}
+
+static lv_res_t _fm_player_close(lv_obj_t *btn)
+{
+	fm_player_cancel = true;
+	if (fm_player_win)
+	{
+		lv_obj_del(fm_player_win);
+		fm_player_win = NULL;
+	}
+	if (fm_player_bg)
+	{
+		lv_obj_del(fm_player_bg);
+		fm_player_bg = NULL;
+		fm_player_lbl = NULL;
+		fm_pb_vol_lbl = NULL;
+	}
+	return LV_RES_OK;
+}
+
+static void _fm_play_wav(void)
+{
+	if (!fm.has_sel)
+	{
+		_fm_msg("#FFDD00 Nothing selected.#");
+		return;
+	}
+
+	char path[FM_PATH_SIZE];
+	_fm_join(path, fm.cwd, fm.sel);
+
+	if (sd_mount())
+	{
+		_fm_msg("#FFDD00 Failed to init SD!#");
+		return;
+	}
+
+	FIL *fp = malloc(sizeof(FIL));
+	if (f_open(fp, path, FA_READ) != FR_OK)
+	{
+		free(fp);
+		_fm_msg("#FFDD00 Failed to open file.#");
+		return;
+	}
+
+	/* Parse RIFF/WAVE header. */
+	char riff[4], wave[4];
+	UINT br;
+	if (f_read(fp, riff, 4, &br) != FR_OK || br != 4 || memcmp(riff, "RIFF", 4) != 0)
+	{
+		f_close(fp); free(fp);
+		_fm_msg("#FFDD00 Not a RIFF file.#");
+		return;
+	}
+	u32 riff_size;
+	f_read(fp, &riff_size, 4, &br);
+	if (f_read(fp, wave, 4, &br) != FR_OK || br != 4 || memcmp(wave, "WAVE", 4) != 0)
+	{
+		f_close(fp); free(fp);
+		_fm_msg("#FFDD00 Not a WAVE file.#");
+		return;
+	}
+
+	u16 audio_format = 0, channels = 0, bits = 0;
+	u32 sample_rate = 0, data_size = 0;
+	u32 data_offset = 0;
+
+	/* Walk chunks. */
+	while (true)
+	{
+		char chunk_id[4];
+		u32 chunk_size;
+		if (f_read(fp, chunk_id, 4, &br) != FR_OK || br != 4)
+			break;
+		if (f_read(fp, &chunk_size, 4, &br) != FR_OK || br != 4)
+			break;
+
+		if (memcmp(chunk_id, "fmt ", 4) == 0)
+		{
+			u32 fmt_pos = f_tell(fp);
+			f_read(fp, &audio_format, 2, &br);
+			f_read(fp, &channels, 2, &br);
+			f_read(fp, &sample_rate, 4, &br);
+			u32 byte_rate; f_read(fp, &byte_rate, 4, &br);
+			u16 block_align; f_read(fp, &block_align, 2, &br);
+			f_read(fp, &bits, 2, &br);
+			f_lseek(fp, fmt_pos + chunk_size);
+		}
+		else if (memcmp(chunk_id, "data", 4) == 0)
+		{
+			data_size = chunk_size;
+			data_offset = f_tell(fp);
+			f_lseek(fp, data_offset + chunk_size);
+		}
+		else
+		{
+			f_lseek(fp, f_tell(fp) + chunk_size);
+		}
+
+		if (chunk_size & 1)
+			f_lseek(fp, f_tell(fp) + 1);
+	}
+
+	if (audio_format != 1 || (bits != 8 && bits != 16) || channels == 0 || channels > 2 || data_size == 0)
+	{
+		f_close(fp); free(fp);
+		_fm_msg("#FFDD00 Unsupported WAV format.#");
+		return;
+	}
+
+	/* Create a simple player popup. */
+	fm_player_cancel = false;
+	fm_player_bg = lv_obj_create(lv_scr_act(), NULL);
+	lv_obj_set_style(fm_player_bg, &mbox_darken);
+	lv_obj_set_size(fm_player_bg, LV_HOR_RES, LV_VER_RES);
+
+	fm_player_win = nyx_create_standard_window("WAV Player", _fm_player_close);
+	lv_obj_t *win = fm_player_win;
+	fm_player_lbl = lv_label_create(win, NULL);
+	lv_label_set_recolor(fm_player_lbl, true);
+	char dbg[64];
+	s_printf(dbg, "#C7EA46 %d-bit %dch %dHz#", bits, channels, sample_rate);
+	lv_label_set_text(fm_player_lbl, dbg);
+	lv_obj_align(fm_player_lbl, NULL, LV_ALIGN_IN_TOP_LEFT, LV_DPI / 8, LV_DPI / 8);
+
+	lv_obj_t *btn = lv_btn_create(win, NULL);
+	lv_obj_set_width(btn, LV_DPI * 2);
+	lv_obj_align(btn, fm_player_lbl, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 4);
+	lv_btn_set_action(btn, LV_BTN_ACTION_CLICK, _fm_player_close);
+	lv_obj_t *blbl = lv_label_create(btn, NULL);
+	lv_label_set_text(blbl, SYMBOL_CLOSE" Stop");
+
+	fm_pb_vol_lbl = lv_label_create(win, NULL);
+	lv_label_set_recolor(fm_pb_vol_lbl, true);
+	char vtxt[16];
+	s_printf(vtxt, "Vol: %d%%", fm_pb_volume_pct);
+	lv_label_set_text(fm_pb_vol_lbl, vtxt);
+	lv_obj_align(fm_pb_vol_lbl, NULL, LV_ALIGN_IN_BOTTOM_MID, 0, -LV_DPI);
+
+	lv_obj_t *b100d = lv_btn_create(win, NULL);
+	lv_obj_set_width(b100d, LV_DPI);
+	lv_obj_align(b100d, fm_pb_vol_lbl, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 6);
+	lv_btn_set_action(b100d, LV_BTN_ACTION_CLICK, _fm_vol_down100);
+	lv_obj_t *l1 = lv_label_create(b100d, NULL);
+	lv_label_set_text(l1, "-100");
+
+	lv_obj_t *b10d = lv_btn_create(win, NULL);
+	lv_obj_set_width(b10d, LV_DPI);
+	lv_obj_align(b10d, b100d, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 8, 0);
+	lv_btn_set_action(b10d, LV_BTN_ACTION_CLICK, _fm_vol_down10);
+	lv_obj_t *l2 = lv_label_create(b10d, NULL);
+	lv_label_set_text(l2, "-10");
+
+	lv_obj_t *b10u = lv_btn_create(win, NULL);
+	lv_obj_set_width(b10u, LV_DPI);
+	lv_obj_align(b10u, b10d, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 8, 0);
+	lv_btn_set_action(b10u, LV_BTN_ACTION_CLICK, _fm_vol_up10);
+	lv_obj_t *l3 = lv_label_create(b10u, NULL);
+	lv_label_set_text(l3, "+10");
+
+	lv_obj_t *b100u = lv_btn_create(win, NULL);
+	lv_obj_set_width(b100u, LV_DPI);
+	lv_obj_align(b100u, b10u, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 8, 0);
+	lv_btn_set_action(b100u, LV_BTN_ACTION_CLICK, _fm_vol_up100);
+	lv_obj_t *l4 = lv_label_create(b100u, NULL);
+	lv_label_set_text(l4, "+100");
+
+	lv_obj_set_top(win, true);
+	lv_task_handler();
+
+	/* Play back at the WAV's own sample rate. */
+	audio_set_sample_rate(sample_rate);
+	audio_unmute_all();
+
+	f_lseek(fp, data_offset);
+
+	fm_pb_fp = fp;
+	fm_pb_bits = bits;
+	fm_pb_channels = channels;
+	fm_pb_sample_rate = sample_rate;
+	fm_pb_frame_size = channels * (bits / 8);
+	fm_pb_chunk_frames = 2048;
+	fm_pb_raw = malloc(fm_pb_chunk_frames * fm_pb_frame_size);
+	fm_pb_pcm = malloc(fm_pb_chunk_frames * 2 * sizeof(s16));
+	fm_pb_in_buf = malloc(8192 * 2 * sizeof(s16));
+	fm_pb_remaining = data_size;
+	fm_pb_played = 0;
+	fm_pb_ok = true;
+	fm_pb_src_pos = 0;
+	fm_pb_in_base = 0;
+	fm_pb_in_count = 0;
+	fm_pb_lp_l = 0;
+	fm_pb_lp_r = 0;
+
+	fm_pb_task = lv_task_create(_fm_pb_task, 10, LV_TASK_PRIO_MID, NULL);
+}
+
+static void _fm_pb_cleanup(void)
+{
+	if (fm_pb_raw) { free(fm_pb_raw); fm_pb_raw = NULL; }
+	if (fm_pb_pcm) { free(fm_pb_pcm); fm_pb_pcm = NULL; }
+	if (fm_pb_fp) { f_close(fm_pb_fp); free(fm_pb_fp); fm_pb_fp = NULL; }
+	audio_mute_all();
+	if (fm_player_win)
+	{
+		lv_obj_del(fm_player_win);
+		fm_player_win = NULL;
+	}
+	if (fm_player_bg)
+	{
+		lv_obj_del(fm_player_bg);
+		fm_player_bg = NULL;
+		fm_player_lbl = NULL;
+		fm_pb_vol_lbl = NULL;
+	}
+	if (fm_pb_task)
+	{
+		lv_task_del(fm_pb_task);
+		fm_pb_task = NULL;
+	}
+}
+
+static void _fm_pb_task(void *unused)
+{
+	if (fm_player_cancel)
+	{
+		_fm_pb_cleanup();
+		_fm_msg("#FFDD00 Playback stopped.#");
+		return;
+	}
+
+	if (fm_pb_remaining == 0)
+	{
+		bool ok = fm_pb_ok;
+		_fm_pb_cleanup();
+		if (ok)
+			_fm_msg("#C7EA46 Playback done.#");
+		else
+			_fm_msg("#FFDD00 Playback stalled (FIFO).#");
+		return;
+	}
+
+	u32 to_read = fm_pb_remaining;
+	if (to_read > fm_pb_chunk_frames * fm_pb_frame_size)
+		to_read = fm_pb_chunk_frames * fm_pb_frame_size;
+
+	UINT got;
+	if (f_read(fm_pb_fp, fm_pb_raw, to_read, &got) != FR_OK || got == 0)
+	{
+		fm_pb_ok = false;
+		_fm_pb_cleanup();
+		_fm_msg("#FFDD00 Playback stalled (FIFO).#");
+		return;
+	}
+
+	u32 frames = got / fm_pb_frame_size;
+	if (frames == 0)
+	{
+		fm_pb_ok = false;
+		_fm_pb_cleanup();
+		_fm_msg("#FFDD00 Playback stalled (FIFO).#");
+		return;
+	}
+
+	for (u32 i = 0; i < frames; i++)
+	{
+		s16 l = 0, r = 0;
+		u8 *p = fm_pb_raw + i * fm_pb_frame_size;
+		if (fm_pb_bits == 16)
+		{
+			l = *(s16 *)p;
+			if (fm_pb_channels == 1) r = l;
+			else r = *(s16 *)(p + 2);
+		}
+		else
+		{
+			l = ((s16)p[0] - 128) << 8;
+			if (fm_pb_channels == 1) r = l;
+			else r = ((s16)p[1] - 128) << 8;
+		}
+		int vl = (int)l * fm_pb_volume_pct / 100;
+		int vr = (int)r * fm_pb_volume_pct / 100;
+		if (vl > 32767) vl = 32767;
+		if (vl < -32768) vl = -32768;
+		if (vr > 32767) vr = 32767;
+		if (vr < -32768) vr = -32768;
+		fm_pb_pcm[i * 2] = (s16)vl;
+		fm_pb_pcm[i * 2 + 1] = (s16)vr;
+	}
+
+	if (!audio_play_pcm(fm_pb_pcm, frames))
+		fm_pb_ok = false;
+
+	fm_pb_played += frames;
+	fm_pb_remaining -= frames * fm_pb_frame_size;
+
+	/* Minimal UI update. */
+	if (fm_player_lbl)
+		lv_task_handler();
+}
+
 static bool _fm_write_file(const char *path, const char *txt)
 {
 	if (sd_mount())
@@ -643,7 +1029,12 @@ static lv_res_t _fm_entry_action(lv_obj_t *btn)
 		fm.has_sel = true;
 		_fm_update_status();
 
-		if (_fm_is_text(fm.sel))
+		if (_fm_is_wav(fm.sel))
+		{
+			lv_task_t *t = lv_task_create(_fm_play_wav_task, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL);
+			lv_task_once(t);
+		}
+		else if (_fm_is_text(fm.sel))
 			_fm_view_text();
 
 		return LV_RES_OK;
@@ -868,7 +1259,12 @@ static lv_res_t _fm_open_action(lv_obj_t *btn)
 
 	if (!fm.sel_is_dir)
 	{
-		if (_fm_is_text(fm.sel))
+		if (_fm_is_wav(fm.sel))
+		{
+			lv_task_t *t = lv_task_create(_fm_play_wav_task, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL);
+			lv_task_once(t);
+		}
+		else if (_fm_is_text(fm.sel))
 			_fm_view_text();
 		else
 			_fm_msg("#FFDD00 Not a folder or text file.#");

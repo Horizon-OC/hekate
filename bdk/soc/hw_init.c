@@ -28,6 +28,7 @@
 #include <soc/clock.h>
 #include <soc/fuse.h>
 #include <soc/gpio.h>
+#include <audio/audio.h>
 #include <soc/i2c.h>
 #include <soc/pinmux.h>
 #include <soc/pmc.h>
@@ -498,6 +499,7 @@ void hw_deinit(bool keep_display)
 	touch_power_off();
 	jc_deinit();
 	regulator_5v_disable(REGULATOR_5V_ALL);
+	audio_deinit();
 #endif
 
 	// Set DRAM clock to 204MHz.

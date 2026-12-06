@@ -30,7 +30,7 @@ TRACK_LDFLAGS = $(BUILDTDIR)/.ldflags
 OBJS =  start exception_handlers main heap gfx logos tui fe_info fe_tools
 
 # Hardware.
-OBJS += bpmp ccplex clock di i2c irq timer \
+OBJS += audio bpmp ccplex clock di i2c irq timer \
 		mc sdram minerva smmu \
 		gpio pinmux pmc se tsec uart \
 		fuse kfuse \

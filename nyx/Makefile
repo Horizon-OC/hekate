@@ -32,7 +32,7 @@ OBJS =  start exception_handlers nyx heap gfx \
 		gui_tools_files gui_l4t_oc fe_emummc_tools fe_emmc_tools
 
 # Hardware.
-OBJS += actmon bpmp ccplex clock di vic i2c irq timer \
+OBJS += actmon audio bpmp ccplex clock di vic i2c irq timer \
 		gpio  pinmux pmc se smmu tsec uart \
 		fuse kfuse \
 		mc sdram minerva ramdisk \

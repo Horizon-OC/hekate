@@ -67,6 +67,7 @@
 #include <thermal/fan.h>
 #include <thermal/tmp451.h>
 #include <usb/usbd.h>
+#include <audio/audio.h>
 #include <utils/aarch64_util.h>
 #include <utils/btn.h>
 #include <utils/dirlist.h>

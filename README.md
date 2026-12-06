@@ -1,6 +1,6 @@
-# HOCATE fork
+# Hocate
 
-HOCATE is a highly advanced bootloader.
+Hocate is a highly advanced bootloader.
 It contains:
  - DRAM train on mariko
  - File manager
@@ -9,6 +9,7 @@ It contains:
  - Seamless UX
  - SDMMC overclock support for resiliant cards (SDR125/SDR142/SDR166/SDR200 custom)
    - in my testing my sd express card, SDR200 seems to be the limit
+ - Audio
  
 # hekate - Nyx
 
