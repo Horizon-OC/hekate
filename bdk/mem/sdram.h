@@ -28,7 +28,7 @@
  *       Configurations supported: 1x32, 2x32, 1x64.
  *       x64 ram modules can be used by combining the 2 32-bit channels into one.
  *
- *  204.0 MHz:  3.04 <-- Tegra X1/X1+ Init/SC7 Frequency
+ *  204.0 MHz:  3.04 <-- Tegra X1/X1+ Init/SC7 Frequency, HorizonOS Boot Frequency
  *  408.0 MHz:  6.08
  *  665.6 MHz:  9.92
  *  800.0 MHz: 11.92 <-- Tegra X1/X1+ Nvidia OS Boot Frequency

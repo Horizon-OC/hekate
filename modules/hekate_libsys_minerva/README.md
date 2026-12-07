@@ -7,7 +7,7 @@ For more, check [Here](https://github.com/CTCaer/minerva_tc).
 
 
 ```
-Minerva Training Cell (c) 2018 CTCaer.
+Minerva Training Cell (c) 2018 CTCaer, (c) 2026 Souldbminer.
 
 /* Pain... And suffering. */
 ```

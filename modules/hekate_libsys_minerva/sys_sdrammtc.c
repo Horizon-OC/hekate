@@ -1,8 +1,9 @@
 /*
  * Minerva Training Cell
- * DRAM Training for Tegra X1 SoC. Supports LPDDR4.
+ * DRAM Training for Tegra X1(+) SoC. Supports LPDDR4(X).
  *
  * Copyright (c) 2018-2025 CTCaer  <ctcaer@gmail.com>
+ * Copyright (C) 2026 Souldbminer  <souldbyt@gmail.com>
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -593,6 +594,7 @@ static const u32 periodic_training_addr[10] =
 	EMC_DATA_BRLSHFT_1
 };
 
+/* DQ pattern is same on LPDDR4 and 4X */
 static const u32 ram_pattern_dq_table[0x500] = {
 	/* DQ RAM Patterns Table 0 */
 	0x18181818, 0x61616161, 0x85858585, 0x14141414, 0x51515151,
