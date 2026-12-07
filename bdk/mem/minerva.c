@@ -33,7 +33,8 @@
 #define TABLE_LA_REGS_T210B01_OFFSET 0xFA4
 #define LA_SDMMC1_INDEX 6
 
-static bool no_table = false;
+static bool mariko = false;
+static bool erista = false;
 static mtc_config_t *mtc_cfg = NULL;
 void (*mtc_call)(mtc_config_t *mtc_cfg, void *);
 
@@ -41,8 +42,8 @@ int minerva_init(minerva_str_t *mtc_str)
 {
 	mtc_call = NULL;
 	mtc_cfg  = (mtc_config_t *)&mtc_str->mtc_cfg;
-	no_table = hw_get_chip_id() == GP_HIDREV_MAJOR_T210B01;
-
+	mariko = hw_get_chip_id() == GP_HIDREV_MAJOR_T210B01;
+	erista = !mariko;
 #ifdef BDK_MINERVA_CFG_FROM_RAM
 	// Set table to nyx storage.
 	mtc_cfg->mtc_table = (emc_table_t *)mtc_str->mtc_table;
@@ -85,7 +86,7 @@ int minerva_init(minerva_str_t *mtc_str)
 	// Initialize mtc table.
 	mtc_cfg->mtc_table  = mtc_str->mtc_table;
 	mtc_cfg->sdram_id   = fuse_read_dramid(false);
-	mtc_cfg->init_done  = !no_table ? MTC_NEW_MAGIC : MTC_IRB_MAGIC;
+	mtc_cfg->init_done  = MTC_NEW_MAGIC;
 
 	u32 ep_addr = ianos_static_module("bootloader/sys/libsys_minerva.bso", (void *)mtc_cfg);
 
@@ -99,30 +100,26 @@ int minerva_init(minerva_str_t *mtc_str)
 	if (!mtc_call)
 		return 1;
 
-	if (no_table)
-	{
-		mtc_cfg->train_mode = OP_SWITCH;
-		mtc_cfg->rate_from = FREQ_204;
-		mtc_cfg->rate_to = FREQ_NO_TABLE_MAX;
-		mtc_call(mtc_cfg, NULL);
-
-		return 0;
-	}
-
 	// Train frequencies.
 	mtc_cfg->train_mode = OP_TRAIN;
 	mtc_cfg->rate_from = FREQ_204;
 	mtc_cfg->rate_to = FREQ_204;
 	mtc_call(mtc_cfg, NULL);
-	mtc_cfg->rate_to = FREQ_800;
-	mtc_call(mtc_cfg, NULL);
+	
+	if(erista) {
+		mtc_cfg->rate_to = FREQ_800;
+		mtc_call(mtc_cfg, NULL);
+	}
+
 	mtc_cfg->rate_to = FREQ_1600;
 	mtc_call(mtc_cfg, NULL);
 
-	// FSP WAR.
-	mtc_cfg->train_mode = OP_SWITCH;
-	mtc_cfg->rate_to = FREQ_800;
-	mtc_call(mtc_cfg, NULL);
+	if(erista) {
+		// FSP WAR.
+		mtc_cfg->train_mode = OP_SWITCH;
+		mtc_cfg->rate_to = FREQ_800;
+		mtc_call(mtc_cfg, NULL);
+	}
 
 	// Switch to max.
 	mtc_cfg->rate_to = FREQ_1600;
@@ -135,10 +132,6 @@ void minerva_change_freq(minerva_freq_t freq)
 {
 	if (!mtc_call)
 		return;
-
-	// Clamp max allowed frequency when no table exists.
-	if (no_table && freq > FREQ_NO_TABLE_MAX)
-		freq = FREQ_NO_TABLE_MAX;
 
 	// Check if requested frequency is different. Do not allow otherwise because it will hang.
 	if (mtc_cfg->rate_from != freq)
@@ -172,6 +165,7 @@ void minerva_sdmmc_la_program(void *table, bool t210b01)
 	case 408000:
 		la_scale_regs[LA_SDMMC1_INDEX] = (la_scale_regs[LA_SDMMC1_INDEX] & 0xFF0000) | 25;
 		break;
+	/* TODO: add LA program for >408mhz */
 	default:
 		la_scale_regs[LA_SDMMC1_INDEX] = (la_scale_regs[LA_SDMMC1_INDEX] & 0xFF0000) | 20;
 		break;
@@ -197,13 +191,16 @@ void minerva_prep_boot_hos()
 
 	// FSP WAR.
 	minerva_change_freq(FREQ_204);
-	// Scale down to 800 MHz boot freq.
-	minerva_change_freq(FREQ_800);
+	if(erista) {
+		// Scale down to 800 MHz boot freq.
+		minerva_change_freq(FREQ_800);
+	}
 }
 
 void minerva_prep_boot_l4t(u32 oc_freq, u32 opt_custom, bool prg_sdmmc_la)
 {
-	if (!mtc_call || no_table)
+	/* ARC does training on Mariko for L4T */
+	if (!mtc_call || mariko)
 		return;
 
 	// Program SDMMC LA regs.
@@ -280,7 +277,7 @@ void minerva_periodic_training()
 
 emc_table_t *minerva_get_mtc_table()
 {
-	if (!mtc_call || no_table)
+	if (!mtc_call)
 		return NULL;
 
 	return mtc_cfg->mtc_table;
@@ -288,7 +285,7 @@ emc_table_t *minerva_get_mtc_table()
 
 int minerva_get_mtc_table_entries()
 {
-	if (!mtc_call || no_table)
+	if (!mtc_call)
 		return 0;
 
 	return mtc_cfg->table_entries;
