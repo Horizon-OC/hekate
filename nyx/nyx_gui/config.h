@@ -43,6 +43,12 @@ typedef struct _hekate_config
 	hos_eks_mbr_t *eks;
 } hekate_config;
 
+enum
+{
+	TRAIN_MODE_DISABLE = 0, // No training.
+	TRAIN_MODE_ENABLE  = 1, // Training (default).
+};
+
 typedef struct _nyx_config
 {
 	u32 theme_bg; // COLOR_BG_BASE_MIN - COLOR_BG_BASE_MAX.
@@ -56,6 +62,7 @@ typedef struct _nyx_config
 	u32 jc_disable;
 	u32 jc_force_right;
 	u32 bpmp_clock;
+	u32 train_mode;
 } nyx_config;
 
 extern hekate_config h_cfg;

@@ -24,6 +24,7 @@
 #include "config.h"
 #include "hos/hos.h"
 #include <ianos/ianos.h>
+#include <mem/mariko_mtc.h>
 #include <libs/compr/blz.h>
 #include <libs/fatfs/ff.h>
 
@@ -255,6 +256,8 @@ skip_main_cfg_parse:
 					n_cfg.jc_force_right = atoi(kv->val) == 1;
 				else if (!strcmp("bpmpclock",    kv->key))
 					n_cfg.bpmp_clock     = atoi(kv->val);
+				else if (!strcmp("trainmode", kv->key))
+					n_cfg.train_mode = atoi(kv->val);
 			}
 
 			// Check if user canceled time setting before.
@@ -435,12 +438,26 @@ void nyx_init_load_res()
 			_show_errors(SD_MOUNT_ERROR); // Fatal.
 	}
 
-	// Train DRAM and switch to max frequency.
-	minerva_init((minerva_str_t *)&nyx_str->minerva);
-	minerva_change_freq(FREQ_1600);
-
 	// Load hekate/Nyx configuration.
 	_load_saved_configuration();
+
+    bool trained = false;
+
+	if (!h_cfg.t210b01 || n_cfg.train_mode != TRAIN_MODE_DISABLE) {
+		// Train DRAM and switch to max frequency.
+		minerva_init((minerva_str_t *)&nyx_str->minerva);
+
+		if (!h_cfg.t210b01)
+			minerva_change_freq(FREQ_1600);
+	}
+
+    if (h_cfg.t210b01 && n_cfg.train_mode != TRAIN_MODE_DISABLE) {
+        MarikoTrainMemory(&trained);
+
+        if (!trained) {
+            EPRINTF("Failed to train memory!");
+        }
+    }
 
 	// Load Nyx resources.
 	if (nyx_load_resources())
