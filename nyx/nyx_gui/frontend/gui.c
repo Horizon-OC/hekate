@@ -21,6 +21,7 @@
 #include "gui.h"
 #include "gui_emummc_tools.h"
 #include "gui_tools.h"
+#include "gui_tools_files.h"
 #include "gui_info.h"
 #include "gui_options.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
@@ -46,6 +47,8 @@ lv_obj_t *payload_list;
 lv_obj_t *autorcm_btn;
 lv_obj_t *close_btn;
 lv_obj_t *pw_area;
+void (*nyx_jc_y_action)(void) = NULL;
+void (*nyx_jc_dpad_action)(int dir) = NULL;
 
 lv_img_dsc_t *icon_switch;
 lv_img_dsc_t *icon_payload;
@@ -618,6 +621,33 @@ console:
 		lv_action_t close_btn_action = lv_btn_get_action(close_btn, LV_BTN_ACTION_CLICK);
 		close_btn_action(close_btn);
 		close_btn = NULL;
+	}
+
+	// Y button action
+	static bool jc_y_last = false;
+	if (jc_pad->y && !jc_y_last && nyx_jc_y_action)
+		nyx_jc_y_action();
+	jc_y_last = jc_pad->y;
+
+	// D-pad action. Fires on press and repeats while held.
+	if (nyx_jc_dpad_action)
+	{
+		static int dpad_last = -1;
+		static u32 dpad_ms = 0;
+
+		int dir = -1;
+		if (jc_pad->left)       dir = NYX_DPAD_LEFT;
+		else if (jc_pad->right) dir = NYX_DPAD_RIGHT;
+		else if (jc_pad->up)    dir = NYX_DPAD_UP;
+		else if (jc_pad->down)  dir = NYX_DPAD_DOWN;
+
+		u32 now = (u32)get_tmr_ms();
+		if (dir != -1 && (dir != dpad_last || (now - dpad_ms) > 120))
+		{
+			nyx_jc_dpad_action(dir);
+			dpad_ms = now;
+		}
+		dpad_last = dir;
 	}
 
 	return false; // No buffering so no more data read.
@@ -2349,7 +2379,7 @@ void nyx_check_ini_changes()
 
 static lv_res_t _show_hide_save_button(lv_obj_t *tv, uint16_t tab_idx)
 {
-	if (tab_idx == 4) // Options.
+	if (tab_idx == 5) // Options.
 	{
 		lv_btn_set_action(status_bar.mid, LV_BTN_ACTION_CLICK, _save_options_action);
 		lv_obj_set_opa_scale(status_bar.mid, LV_OPA_COVER);
@@ -2512,6 +2542,10 @@ static void _nyx_main_menu(lv_theme_t * th)
 	lv_page_set_style(tab_tools, LV_PAGE_STYLE_BG, &no_padding);
 	lv_page_set_style(tab_tools, LV_PAGE_STYLE_SCRL, &no_padding);
 
+	lv_obj_t *tab_files = lv_tabview_add_tab(tv, SYMBOL_SD" Files");
+	lv_page_set_style(tab_files, LV_PAGE_STYLE_BG, &no_padding);
+	lv_page_set_style(tab_files, LV_PAGE_STYLE_SCRL, &no_padding);
+
 	lv_obj_t *tab_info = lv_tabview_add_tab(tv, SYMBOL_INFO" Console Info");
 	lv_page_set_style(tab_info, LV_PAGE_STYLE_BG, &no_padding);
 	lv_page_set_style(tab_info, LV_PAGE_STYLE_SCRL, &no_padding);
@@ -2523,6 +2557,7 @@ static void _nyx_main_menu(lv_theme_t * th)
 	_create_tab_about(th, tab_about);
 	_create_tab_home(th, tab_home);
 	create_tab_tools(th, tab_tools);
+	create_tab_files(th, tab_files);
 	create_tab_info(th, tab_info);
 	create_tab_options(th, tab_options);
 
