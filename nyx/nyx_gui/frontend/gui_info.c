@@ -1754,7 +1754,7 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 	static const char * mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
 	lv_obj_t * mbox = lv_mbox_create(dark_bg, NULL);
 	lv_mbox_set_recolor_text(mbox, true);
-	lv_obj_set_width(mbox, LV_HOR_RES * 3 / 7);
+	lv_obj_set_width(mbox, LV_HOR_RES * 5 / 7);
 
 	char *txt_buf = (char *)malloc(SZ_16K);
 
@@ -1775,7 +1775,7 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 	lv_obj_align(lbl_status, h1, LV_ALIGN_IN_TOP_MID, 0, 0);
 
 	lv_obj_t *bar = lv_bar_create(mbox, NULL);
-	lv_obj_set_size(bar, LV_DPI * 2, LV_DPI / 5);
+	lv_obj_set_size(bar, LV_DPI * 8, LV_DPI / 5);
 	lv_bar_set_range(bar, 0, 100);
 	lv_bar_set_value(bar, 0);
 
@@ -1895,6 +1895,212 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 		manual_system_maintenance(true);
 
+		// 8MB sequential test.
+		{
+			const u32 sct_blk_8mb = 0x4000;
+			const u32 sct_rem_8mb = 0x100000;
+			u32 data_remaining_4 = sct_rem_8mb;
+			u32 lba_curr_4 = 0;
+			u32 timer_4 = 0;
+			u32 pct_4 = 0, prevPct_4 = 200;
+			u32 render_timer_4 = get_tmr_ms() + render_min_ms;
+			while (data_remaining_4)
+			{
+				u32 time_taken = get_tmr_us();
+				error = sdmmc_storage_read(storage, sector_off + lba_curr_4, sct_blk_8mb, (u8 *)MIXD_BUF_ALIGNED);
+				time_taken = get_tmr_us() - time_taken;
+				timer_4 += time_taken;
+				manual_system_maintenance(false);
+				data_remaining_4 -= sct_blk_8mb;
+				lba_curr_4 += sct_blk_8mb;
+				pct_4 = (lba_curr_4 * 100) / sct_rem_8mb;
+				if (pct_4 != prevPct_4 && render_timer_4 < get_tmr_ms())
+				{
+					lv_bar_set_value(bar, pct_4);
+					manual_system_maintenance(true);
+					render_timer_4 = get_tmr_ms() + render_min_ms;
+					prevPct_4 = pct_4;
+					if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+						error = -1;
+				}
+				if (error)
+					goto error;
+			}
+			lv_bar_set_value(bar, 100);
+			u32 rate_4k = (u64)(sct_rem_8mb * SDMMC_DAT_BLOCKSIZE) * 1000 * 1000 * 1000 / mb_div / timer_4;
+			s_printf(txt_buf + strlen(txt_buf), " SEQ  8MB - Rate: #C7EA46 %3d.%02d %s#  ",
+				rate_4k / 1000, (rate_4k % 1000) / 10, mbs_text);
+			lv_label_set_text(lbl_status, txt_buf);
+			lv_obj_align(lbl_status, NULL, LV_ALIGN_CENTER, 0, 0);
+			lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+			manual_system_maintenance(true);
+		}
+
+		// 4MB sequential test.
+		{
+			const u32 sct_blk_4mbt = 0x2000;
+			const u32 sct_rem_4mbt = 0x80000;
+			u32 data_remaining_4m = sct_rem_4mbt;
+			u32 lba_curr_4m = 0;
+			u32 timer_4m = 0;
+			u32 pct_4m = 0, prevPct_4m = 200;
+			u32 render_timer_4m = get_tmr_ms() + render_min_ms;
+			while (data_remaining_4m)
+			{
+				u32 time_taken = get_tmr_us();
+				error = sdmmc_storage_read(storage, sector_off + lba_curr_4m, sct_blk_4mbt, (u8 *)MIXD_BUF_ALIGNED);
+				time_taken = get_tmr_us() - time_taken;
+				timer_4m += time_taken;
+				manual_system_maintenance(false);
+				data_remaining_4m -= sct_blk_4mbt;
+				lba_curr_4m += sct_blk_4mbt;
+				pct_4m = (lba_curr_4m * 100) / sct_rem_4mbt;
+				if (pct_4m != prevPct_4m && render_timer_4m < get_tmr_ms())
+				{
+					lv_bar_set_value(bar, pct_4m);
+					manual_system_maintenance(true);
+					render_timer_4m = get_tmr_ms() + render_min_ms;
+					prevPct_4m = pct_4m;
+					if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+						error = -1;
+				}
+				if (error)
+					goto error;
+			}
+			lv_bar_set_value(bar, 100);
+			u32 rate_4mt = (u64)(sct_rem_4mbt * SDMMC_DAT_BLOCKSIZE) * 1000 * 1000 * 1000 / mb_div / timer_4m;
+			s_printf(txt_buf + strlen(txt_buf), " SEQ  4MB - Rate: #C7EA46 %3d.%02d %s#\n",
+				rate_4mt / 1000, (rate_4mt % 1000) / 10, mbs_text);
+			lv_label_set_text(lbl_status, txt_buf);
+			lv_obj_align(lbl_status, NULL, LV_ALIGN_CENTER, 0, 0);
+			lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+			manual_system_maintenance(true);
+		}
+
+		// 2MB sequential test.
+		{
+			const u32 sct_blk_2mb = 0x1000;
+			const u32 sct_rem_2mb = 0x40000;
+			u32 data_remaining_2 = sct_rem_2mb;
+			u32 lba_curr_2 = 0;
+			u32 timer_2 = 0;
+			u32 pct_2 = 0, prevPct_2 = 200;
+			u32 render_timer_2 = get_tmr_ms() + render_min_ms;
+			while (data_remaining_2)
+			{
+				u32 time_taken = get_tmr_us();
+				error = sdmmc_storage_read(storage, sector_off + lba_curr_2, sct_blk_2mb, (u8 *)MIXD_BUF_ALIGNED);
+				time_taken = get_tmr_us() - time_taken;
+				timer_2 += time_taken;
+				manual_system_maintenance(false);
+				data_remaining_2 -= sct_blk_2mb;
+				lba_curr_2 += sct_blk_2mb;
+				pct_2 = (lba_curr_2 * 100) / sct_rem_2mb;
+				if (pct_2 != prevPct_2 && render_timer_2 < get_tmr_ms())
+				{
+					lv_bar_set_value(bar, pct_2);
+					manual_system_maintenance(true);
+					render_timer_2 = get_tmr_ms() + render_min_ms;
+					prevPct_2 = pct_2;
+					if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+						error = -1;
+				}
+				if (error)
+					goto error;
+			}
+			lv_bar_set_value(bar, 100);
+			u32 rate_2k = (u64)(sct_rem_2mb * SDMMC_DAT_BLOCKSIZE) * 1000 * 1000 * 1000 / mb_div / timer_2;
+			s_printf(txt_buf + strlen(txt_buf), " SEQ  2MB - Rate: #C7EA46 %3d.%02d %s#",
+				rate_2k / 1000, (rate_2k % 1000) / 10, mbs_text);
+			lv_label_set_text(lbl_status, txt_buf);
+			lv_obj_align(lbl_status, NULL, LV_ALIGN_CENTER, 0, 0);
+			lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+			manual_system_maintenance(true);
+		}
+
+// MARKER
+		// 1MB sequential test.
+		{
+			const u32 sct_blk_1mb = 0x800;
+			const u32 sct_rem_1mb = 0x20000;
+			u32 data_remaining_1m = sct_rem_1mb;
+			u32 lba_curr_1m = 0;
+			u32 timer_1m = 0;
+			u32 pct_1m = 0, prevPct_1m = 200;
+			u32 render_timer_1m = get_tmr_ms() + render_min_ms;
+			while (data_remaining_1m)
+			{
+				u32 time_taken = get_tmr_us();
+				error = sdmmc_storage_read(storage, sector_off + lba_curr_1m, sct_blk_1mb, (u8 *)MIXD_BUF_ALIGNED);
+				time_taken = get_tmr_us() - time_taken;
+				timer_1m += time_taken;
+				manual_system_maintenance(false);
+				data_remaining_1m -= sct_blk_1mb;
+				lba_curr_1m += sct_blk_1mb;
+				pct_1m = (lba_curr_1m * 100) / sct_rem_1mb;
+				if (pct_1m != prevPct_1m && render_timer_1m < get_tmr_ms())
+				{
+					lv_bar_set_value(bar, pct_1m);
+					manual_system_maintenance(true);
+					render_timer_1m = get_tmr_ms() + render_min_ms;
+					prevPct_1m = pct_1m;
+					if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+						error = -1;
+				}
+				if (error)
+					goto error;
+			}
+			lv_bar_set_value(bar, 100);
+			u32 rate_1mt = (u64)(sct_rem_1mb * SDMMC_DAT_BLOCKSIZE) * 1000 * 1000 * 1000 / mb_div / timer_1m;
+			s_printf(txt_buf + strlen(txt_buf), " SEQ  1MB - Rate: #C7EA46 %3d.%02d %s#   ",
+				rate_1mt / 1000, (rate_1mt % 1000) / 10, mbs_text);
+			lv_label_set_text(lbl_status, txt_buf);
+			lv_obj_align(lbl_status, NULL, LV_ALIGN_CENTER, 0, 0);
+			lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+			manual_system_maintenance(true);
+		}
+
+		// 512KB sequential test.
+		{
+			const u32 sct_blk_512k = 0x400;
+			const u32 sct_rem_512k = 0x10000;
+			u32 data_remaining_3 = sct_rem_512k;
+			u32 lba_curr_3 = 0;
+			u32 timer_3 = 0;
+			u32 pct_3 = 0, prevPct_3 = 200;
+			u32 render_timer_3 = get_tmr_ms() + render_min_ms;
+			while (data_remaining_3)
+			{
+				u32 time_taken = get_tmr_us();
+				error = sdmmc_storage_read(storage, sector_off + lba_curr_3, sct_blk_512k, (u8 *)MIXD_BUF_ALIGNED);
+				time_taken = get_tmr_us() - time_taken;
+				timer_3 += time_taken;
+				manual_system_maintenance(false);
+				data_remaining_3 -= sct_blk_512k;
+				lba_curr_3 += sct_blk_512k;
+				pct_3 = (lba_curr_3 * 100) / sct_rem_512k;
+				if (pct_3 != prevPct_3 && render_timer_3 < get_tmr_ms())
+				{
+					lv_bar_set_value(bar, pct_3);
+					manual_system_maintenance(true);
+					render_timer_3 = get_tmr_ms() + render_min_ms;
+					prevPct_3 = pct_3;
+					if (btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
+						error = -1;
+				}
+				if (error)
+					goto error;
+			}
+			lv_bar_set_value(bar, 100);
+			u32 rate_3k = (u64)(sct_rem_512k * SDMMC_DAT_BLOCKSIZE) * 1000 * 1000 * 1000 / mb_div / timer_3;
+			s_printf(txt_buf + strlen(txt_buf), "SEQ 512K - Rate: #C7EA46 %3d.%02d %s#\n",
+				rate_3k / 1000, (rate_3k % 1000) / 10, mbs_text);
+			lv_label_set_text(lbl_status, txt_buf);
+			lv_obj_align(lbl_status, NULL, LV_ALIGN_CENTER, 0, 0);
+			lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+			manual_system_maintenance(true);
+		}
+
 		pct = 0;
 		prevPct = 200;
 		timer = 0;
@@ -1950,7 +2156,7 @@ static lv_res_t _create_mbox_benchmark(bool sd_bench)
 		// Calculate rate and IOPS for transfer.
 		rate_1k = (u64)size_bytes_4kb * 1000 * 1000 * 1000 / mb_div / timer;
 		u32 iops = ((u64)(sct_rem_4kb / sct_num_1mb) * 1024 * 1000 * 1000 * 1000) / (4096 / 1024) / timer / 1000;
-		s_printf(txt_buf + strlen(txt_buf), "        AVG #C7EA46 95th#  #FF3C28 5th#\n");
+		s_printf(txt_buf + strlen(txt_buf), "                                    AVG  #C7EA46 95th#  #FF3C28 5th#\n");
 		s_printf(txt_buf + strlen(txt_buf), " SEQ  4KB - Rate: #C7EA46 %3d.%02d %s# IOPS: #C7EA46 %4d# %4d %4d \n",
 			rate_1k / 1000, (rate_1k % 1000) / 10, mbs_text, iops, 1000000 / pct95, 1000000 / pct05);
 		lv_label_set_text(lbl_status, txt_buf);
