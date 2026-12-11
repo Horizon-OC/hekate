@@ -61,6 +61,7 @@ lv_obj_t *payload_list;
 lv_obj_t *autorcm_btn;
 lv_obj_t *close_btn;
 lv_obj_t *pw_area;
+
 void (*nyx_jc_y_action)(void) = NULL;
 void (*nyx_jc_dpad_action)(int dir) = NULL;
 
@@ -1484,9 +1485,11 @@ static void _create_tab_about(lv_theme_t * th, lv_obj_t * parent)
 	lv_label_set_static_text(lbl_credits,
 		"#C7EA46 hekate# (c) 2018,      #C7EA46 naehrwert#, #C7EA46 st4rk#\n"
 		"       (c) 2018-2026, #C7EA46 CTCaer#\n"
-		"\n"
+		"       (c) 2026, #C7EA46 Souldbminer and Lightos_\n"
+		"       (c) 2026, #C7EA46 Nautilus\n"
 		"#C7EA46 Nyx#    (c) 2019-2026, #C7EA46 CTCaer#\n"
-		"\n"
+		"       (c) 2026, #C7EA46 Souldbminer and Lightos_\n"
+		"       (c) 2026, #C7EA46 Nautilus\n"
 		"Thanks to: #00CCFF derrek, nedwill, plutoo, #\n"
 		"           #00CCFF shuffle2, smea, thexyz, yellows8 #\n"
 		"\n"
@@ -1499,13 +1502,10 @@ static void _create_tab_about(lv_theme_t * th, lv_obj_t * parent)
 		" - FatFs R0.13c,\n"
 		"   Copyright (c) 2006-2018, ChaN\n"
 		"   Copyright (c) 2018-2022, CTCaer\n\n"
-		" - bcl-1.2.0,\n"
-		"   Copyright (c) 2003-2006, Marcus Geelnard\n\n"
-		" - blz,\n"
-		"   Copyright (c) 2018, SciresM\n\n"
-		" - elfload,\n"
-		"   Copyright (c) 2014, Owen Shepherd\n"
-		"   Copyright (c) 2018, M4xw"
+		" - bcl-1.2.0, Copyright (c) 2003-2006, Marcus Geelnard\n"
+		" - blz, Copyright (c) 2018, SciresM\n"
+		" - elfload, Copyright (c) 2014, Owen Shepherd\n"
+		"   Copyright (c) 2018, M4xw\n"
 	);
 
 	lv_obj_t * lbl_octopus = lv_label_create(parent, NULL);
@@ -2309,7 +2309,7 @@ static void _create_tab_home(lv_theme_t *th, lv_obj_t *parent)
 	// Set brand label.
 	lv_obj_t *label_brand = lv_label_create(parent, NULL);
 	lv_label_set_recolor(label_brand, true);
-	s_printf(btn_colored_text, "%s%s", text_color, " hekate#");
+	s_printf(btn_colored_text, "%s%s", text_color, " hocate#");
 	lv_label_set_text(label_brand, btn_colored_text);
 	lv_obj_set_pos(label_brand, 50, 48);
 
@@ -2503,6 +2503,7 @@ static void _create_status_bar(lv_theme_t * th)
 	lv_obj_align(lbl_degrees, lbl_left, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 50, LV_DPI / 14);
 	status_bar.temp_degrees = lbl_degrees;
 
+
 	lbl_left = lv_label_create(status_bar_bg, NULL);
 	lv_label_set_text(lbl_left, " "SYMBOL_DOT " " SYMBOL_REFRESH);
 	lv_obj_align(lbl_left, lbl_degrees, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
@@ -2584,6 +2585,7 @@ static lv_res_t _show_hide_save_button(lv_obj_t *tv, uint16_t tab_idx)
 		lv_btn_set_action(status_bar.mid, LV_BTN_ACTION_CLICK, _save_options_action);
 		lv_obj_set_opa_scale(status_bar.mid, LV_OPA_COVER);
 		lv_obj_set_click(status_bar.mid, true);
+
 		lv_obj_set_hidden(status_bar.clocks, true);
 		lv_obj_set_hidden(status_bar.clocks_symbol, true);
 
@@ -2592,6 +2594,7 @@ static lv_res_t _show_hide_save_button(lv_obj_t *tv, uint16_t tab_idx)
 	{
 		lv_obj_set_opa_scale(status_bar.mid, LV_OPA_0);
 		lv_obj_set_click(status_bar.mid, false);
+
 		lv_obj_set_hidden(status_bar.clocks, false);
 		lv_obj_set_hidden(status_bar.clocks_symbol, false);
 	}
@@ -2736,7 +2739,7 @@ static void _nyx_main_menu(lv_theme_t * th)
 	// Add all tabs content.
 	char version[32];
 	char rel = (nyx_str->version >> 24) & 0xFF;
-	s_printf(version, "hekate %s%d.%d.%d%c%c",
+	s_printf(version, "hocate %s%d.%d.%d%c%c",
 			 rel ? "v" : "", nyx_str->version & 0xFF, (nyx_str->version >> 8) & 0xFF, (nyx_str->version >> 16) & 0xFF, rel > 'a' ? rel : 0,
 			 (nyx_str->info_ex.rsvd_flags & RSVD_FLAG_DRAM_8GB) ? '*' : 0);
 	lv_obj_t *tab_about = lv_tabview_add_tab(tv, version);
@@ -2780,6 +2783,7 @@ static void _nyx_main_menu(lv_theme_t * th)
 
 	lv_task_create(_update_fps, 1000, LV_TASK_PRIO_LOW, NULL);
 	lv_task_create(_update_clocks, 1000, LV_TASK_PRIO_LOW, NULL);
+
 	lv_task_create(_check_sd_card_removed, 2000, LV_TASK_PRIO_LOWEST, NULL);
 
 	task_emmc_errors = lv_task_create(_nyx_emmc_issues_warning, 2000, LV_TASK_PRIO_LOWEST, NULL);
@@ -2828,6 +2832,7 @@ static void _nyx_main_menu(lv_theme_t * th)
 
 	if (!n_cfg.bpmp_clock)
 		task_bpmp_clock = lv_task_create(first_time_bpmp_clock, 10000, LV_TASK_PRIO_LOWEST, NULL);
+
 	if (n_cfg.password != 0) {
 		_create_mbox_unlock();
 	}
@@ -2921,7 +2926,6 @@ void nyx_load_and_run()
 		while (true)
 		{
 			minerva_change_freq(FREQ_1600);  // Takes 295 us.
-
 			lv_task_handler();
 			gui_tv_service();
 
@@ -2930,6 +2934,8 @@ void nyx_load_and_run()
 		}
 	}
 }
+
+
 #define TV_RUN_LIMIT_MS 45000
 #define TV_SERVICE_MS   100
 

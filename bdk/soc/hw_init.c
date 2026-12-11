@@ -488,6 +488,7 @@ void hw_deinit(bool keep_display)
 	// Scale down BPMP clock.
 	bpmp_clk_rate_set(BPMP_CLK_NORMAL);
 
+
 #ifdef BDK_HW_EXTRA_DEINIT
 	// Disable temperature sensor, touchscreen, 5V regulators, Joy-Con and VIC.
 	bq24193_set_input_current_limit(500);
