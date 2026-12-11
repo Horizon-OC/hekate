@@ -1428,6 +1428,21 @@ static lv_res_t _home_screen_action(lv_obj_t *ddlist)
 	return LV_RES_OK;
 }
 
+static lv_res_t _train_mode_action(lv_obj_t *btn)
+{
+	n_cfg.train_mode = !n_cfg.train_mode;
+
+	if (n_cfg.train_mode)
+		lv_btn_set_state(btn, LV_BTN_STATE_TGL_REL);
+	else
+		lv_btn_set_state(btn, LV_BTN_STATE_REL);
+	nyx_generic_onoff_toggle(btn);
+
+	create_nyx_config_entry(false);
+
+	return LV_RES_OK;
+}
+
 static lv_res_t _action_nyx_options_save(lv_obj_t *btns, const char * txt)
 {
 	int btn_idx = lv_btnm_get_pressed(btns);
@@ -1438,6 +1453,154 @@ static lv_res_t _action_nyx_options_save(lv_obj_t *btns, const char * txt)
 		_save_nyx_options_action(NULL);
 
 	return LV_RES_INV;
+}
+
+static lv_res_t _display_timing_action(lv_obj_t *btn)
+{
+	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
+	lv_obj_set_style(dark_bg, &mbox_darken);
+	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
+
+	static const char *mbox_btn_map[] = { "\251", "\222OK", "\251", "" };
+	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
+	lv_mbox_set_recolor_text(mbox, true);
+	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 3);
+
+	const u32 rate   = display_get_refresh_rate();
+	const u32 frames = 120;
+
+	lv_mbox_set_text(mbox, "#FF8000 Display Timing#\n\nMeasuring...");
+	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_set_top(mbox, true);
+
+	manual_system_maintenance(true);
+
+	display_frame_stats_t stats;
+	display_measure_frames(frames, &stats);
+
+	char *txt = malloc(SZ_4K);
+
+	s_printf(txt,
+		"#FF8000 Display Timing#\n\n"
+		"Set: #C7EA46 %d Hz# - %d kHz pclk\n"
+		"Measured: #C7EA46 %d.%03d Hz# (%d/%d)\n"
+		"Frame: %d us nominal\n"
+		"%d min / %d max\n",
+		rate, (1000 * 1300 * rate) / 1000,
+		stats.rate_mhz / 1000, stats.rate_mhz % 1000,
+		stats.frames, frames,
+		stats.nominal_us, stats.min_us, stats.max_us);
+
+	if (stats.timed_out)
+		s_printf(txt + strlen(txt), "\n#FF8000 Frames stopped.#");
+	else if (stats.late)
+		s_printf(txt + strlen(txt), "\n#FF8000 Late: %d#", stats.late);
+	else
+		s_printf(txt + strlen(txt), "\n#C7EA46 No late frames.#");
+
+	lv_mbox_set_text(mbox, txt);
+	free(txt);
+
+	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
+	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_set_top(mbox, true);
+
+	return LV_RES_OK;
+}
+
+static lv_obj_t *display_rate_lbl;
+static lv_obj_t *display_rate_ta;
+
+static void _display_rate_topbar_hidden(bool hidden)
+{
+	lv_obj_set_hidden(status_bar.bar_bg, hidden);
+	lv_obj_set_hidden(status_bar.line_top, hidden);
+	lv_obj_set_hidden(status_bar.line_bottom, hidden);
+}
+
+static void _display_rate_update_label()
+{
+	char txt[32];
+	s_printf(txt, SYMBOL_EDIT" %d Hz", h_cfg.display_refresh_rate);
+	lv_label_set_text(display_rate_lbl, txt);
+}
+
+static lv_res_t _display_rate_kb_ok_action(lv_obj_t *kb)
+{
+	u32 rate = atoi(lv_ta_get_text(display_rate_ta));
+
+	if (rate < DI_REFRESH_RATE_MIN)
+		rate = DI_REFRESH_RATE_MIN;
+	else if (rate > DI_REFRESH_RATE_MAX)
+		rate = DI_REFRESH_RATE_MAX;
+
+	h_cfg.display_refresh_rate = rate;
+	_display_rate_update_label();
+
+	if (!sd_mount())
+	{
+		create_config_entry();
+		sd_unmount();
+	}
+
+	lv_obj_del(lv_obj_get_parent(kb));
+	_display_rate_topbar_hidden(false);
+
+	return LV_RES_INV;
+}
+
+static lv_res_t _display_rate_kb_close_action(lv_obj_t *kb)
+{
+	lv_obj_del(lv_obj_get_parent(kb));
+	_display_rate_topbar_hidden(false);
+
+	return LV_RES_INV;
+}
+
+static lv_res_t _display_rate_btn_action(lv_obj_t *btn)
+{
+	_display_rate_topbar_hidden(true);
+
+	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
+	lv_obj_set_style(dark_bg, &mbox_darken);
+	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
+
+	lv_obj_t *cont = lv_cont_create(dark_bg, NULL);
+	lv_cont_set_fit(cont, false, true);
+	lv_obj_set_width(cont, LV_HOR_RES * 5 / 10);
+
+	lv_obj_t *lbl = lv_label_create(cont, NULL);
+	lv_label_set_recolor(lbl, true);
+	lv_label_set_text(lbl,
+		"Display refresh rate in #C7EA46 Hz#.\n"
+		"#FF8000 45# to #FF8000 65#. Applied on next boot.");
+	lv_obj_align(lbl, NULL, LV_ALIGN_IN_TOP_LEFT, LV_DPI / 8, LV_DPI / 8);
+
+	lv_obj_t *ta = lv_ta_create(cont, NULL);
+	lv_ta_set_one_line(ta, true);
+	lv_ta_set_cursor_type(ta, LV_CURSOR_LINE);
+	lv_ta_set_max_length(ta, 2);
+
+	char cur[16];
+	s_printf(cur, "%d", h_cfg.display_refresh_rate);
+	lv_ta_set_text(ta, cur);
+	lv_obj_set_width(ta, LV_HOR_RES * 4 / 10);
+	lv_obj_align(ta, lbl, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 4);
+	display_rate_ta = ta;
+
+	lv_obj_t *kb = lv_kb_create(dark_bg, NULL);
+	lv_kb_set_ta(kb, ta);
+	lv_kb_set_mode(kb, LV_KB_MODE_NUM);
+	lv_kb_set_cursor_manage(kb, true);
+	lv_kb_set_ok_action(kb, _display_rate_kb_ok_action);
+	lv_kb_set_hide_action(kb, _display_rate_kb_close_action);
+	lv_obj_set_size(kb, LV_HOR_RES, LV_VER_RES * 2 / 5);
+	lv_obj_align(kb, NULL, LV_ALIGN_IN_BOTTOM_MID, 0, 0);
+
+	lv_obj_align(cont, kb, LV_ALIGN_OUT_TOP_MID, 0, -LV_DPI / 4);
+	lv_obj_set_top(cont, true);
+
+	return LV_RES_OK;
 }
 
 static void _check_nyx_changes()
@@ -1472,6 +1635,7 @@ static lv_res_t _action_win_nyx_options_close(lv_obj_t *btn)
 	lv_obj_set_opa_scale(status_bar.mid, LV_OPA_0);
 	lv_obj_set_click(status_bar.mid, false);
 
+
 	lv_res_t res = nyx_win_close_action(btn);
 
 	_check_nyx_changes();
@@ -1484,6 +1648,7 @@ lv_res_t create_win_nyx_options(lv_obj_t *parrent_btn)
 	lv_theme_t *th = lv_theme_get_current();
 
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_HOME" Nyx Settings", _action_win_nyx_options_close);
+
 
 	static lv_style_t h_style;
 	lv_style_copy(&h_style, &lv_style_transp);
@@ -1664,7 +1829,7 @@ lv_res_t create_win_nyx_options(lv_obj_t *parrent_btn)
 	return LV_RES_OK;
 }
 
-void create_tab_options(lv_theme_t *th, lv_obj_t *parent)
+static void _create_tab_options_general(lv_theme_t *th, lv_obj_t *parent)
 {
 	lv_page_set_scrl_layout(parent, LV_LAYOUT_PRETTY);
 
@@ -1854,4 +2019,306 @@ void create_tab_options(lv_theme_t *th, lv_obj_t *parent)
 	lv_obj_set_top(l_cont, true); // Set the ddlist container at top.
 	lv_obj_set_parent(ddlist, l_cont); // Reorder ddlist.
 	lv_obj_set_top(ddlist, true);
+}
+
+static const u8 bpmp_clock_opt_vals[] = { 5, 4, 3, 2, 1, 6 };
+
+static lv_res_t _bpmp_clock_action(lv_obj_t *ddlist)
+{
+	u32 idx = lv_ddlist_get_selected(ddlist);
+	if (idx >= sizeof(bpmp_clock_opt_vals))
+		idx = 0;
+
+	n_cfg.bpmp_clock = bpmp_clock_opt_vals[idx];
+	create_nyx_config_entry(false);
+
+	return LV_RES_OK;
+}
+
+static const u8 sd_oc_opt_vals[] = { 0, 1, 2, 3, 4, 5 };
+
+static lv_res_t _sd_oc_action(lv_obj_t *ddlist)
+{
+	u32 idx = lv_ddlist_get_selected(ddlist);
+	if (idx >= sizeof(sd_oc_opt_vals))
+		idx = 0;
+
+	h_cfg.sd_overclock = sd_oc_opt_vals[idx];
+	create_config_entry();
+
+	return LV_RES_OK;
+}
+
+static void _create_tab_options_advanced(lv_theme_t *th, lv_obj_t *parent)
+{
+	lv_page_set_scrl_layout(parent, LV_LAYOUT_OFF);
+
+	static lv_style_t h_style;
+	lv_style_copy(&h_style, &lv_style_transp);
+	h_style.body.padding.inner = 0;
+	h_style.body.padding.hor = LV_DPI - (LV_DPI / 4);
+	h_style.body.padding.ver = LV_DPI / 6;
+
+	lv_obj_t *h1 = lv_cont_create(parent, NULL);
+	lv_cont_set_style(h1, &h_style);
+	lv_cont_set_fit(h1, false, true);
+	lv_obj_set_width(h1, (LV_HOR_RES / 9) * 4);
+	lv_obj_set_click(h1, false);
+	lv_cont_set_layout(h1, LV_LAYOUT_OFF);
+	lv_obj_align(h1, NULL, LV_ALIGN_IN_TOP_LEFT, LV_DPI / 2, 0);
+
+	lv_obj_t *label_sep = lv_label_create(h1, NULL);
+	lv_label_set_static_text(label_sep, "");
+
+	lv_obj_t *label_txt = lv_label_create(h1, NULL);
+	lv_label_set_static_text(label_txt, "DRAM");
+	lv_obj_set_style(label_txt, th->label.prim);
+	lv_obj_align(label_txt, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
+
+	lv_obj_t *line_sep = lv_line_create(h1, NULL);
+	static const lv_point_t line_pp[] = { {0, 0}, { LV_HOR_RES - (LV_DPI - (LV_DPI / 4)) * 2, 0} };
+	lv_line_set_points(line_sep, line_pp, 2);
+	lv_line_set_style(line_sep, th->line.decor);
+	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
+
+	// DRAM training on/off. Mariko only
+	if (h_cfg.t210b01)
+	{
+		lv_obj_t *btn_train = lv_btn_create(h1, NULL);
+		nyx_create_onoff_button(th, h1, btn_train, SYMBOL_REFRESH" DRAM Training", _train_mode_action, true);
+		lv_obj_align(btn_train, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 10);
+		if (n_cfg.train_mode)
+			lv_btn_set_state(btn_train, LV_BTN_STATE_TGL_REL);
+		nyx_generic_onoff_toggle(btn_train);
+
+		lv_obj_t *label_txt2 = lv_label_create(h1, NULL);
+		lv_label_set_recolor(label_txt2, true);
+		lv_label_set_static_text(label_txt2,
+			"Trains DRAM to 1600 MHz on Nyx boot.\n"
+			"#FF8000 Disable only if your console hangs or fails to boot.#");
+		lv_obj_set_style(label_txt2, &hint_small_style);
+		lv_obj_align(label_txt2, btn_train, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
+	}
+	else
+	{
+		lv_obj_t *label_txt2 = lv_label_create(h1, NULL);
+		lv_label_set_recolor(label_txt2, true);
+		lv_label_set_static_text(label_txt2,
+			"#C7EA46 DRAM is trained automatically by Minerva on this console.#");
+		lv_obj_set_style(label_txt2, &hint_small_style);
+		lv_obj_align(label_txt2, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
+	}
+
+	// Create BPMP container
+	lv_obj_t *h2 = lv_cont_create(parent, NULL);
+	lv_cont_set_style(h2, &h_style);
+	lv_cont_set_fit(h2, false, true);
+	lv_obj_set_width(h2, (LV_HOR_RES / 9) * 4);
+	lv_obj_set_click(h2, false);
+	lv_cont_set_layout(h2, LV_LAYOUT_OFF);
+
+	label_sep = lv_label_create(h2, NULL);
+	lv_label_set_static_text(label_sep, "");
+
+	label_txt = lv_label_create(h2, NULL);
+	lv_label_set_static_text(label_txt, "BPMP");
+	lv_obj_set_style(label_txt, th->label.prim);
+	lv_obj_align(label_txt, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
+
+	line_sep = lv_line_create(h2, NULL);
+	lv_line_set_points(line_sep, line_pp, 2);
+	lv_line_set_style(line_sep, th->line.decor);
+	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
+
+	// Dropdown
+	lv_obj_t *label_bpmp = lv_label_create(h2, NULL);
+	lv_label_set_static_text(label_bpmp, SYMBOL_CHIP" BPMP Clock");
+	lv_obj_set_style(label_bpmp, th->label.prim);
+	lv_obj_align(label_bpmp, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
+
+	lv_obj_t *ddlist_bpmp = lv_ddlist_create(h2, NULL);
+	lv_ddlist_set_draw_arrow(ddlist_bpmp, true);
+	// Widen the box to prevent clipping
+	lv_ddlist_set_options(ddlist_bpmp,
+		"408 MHz (Normal)   \n"
+		"544 MHz (High)   \n"
+		"563 MHz (High2)   \n"
+		"576 MHz (Super)   \n"
+		"589 MHz (Hyper)   \n"
+		"608 MHz (Unsafe!)   ");
+
+	// Select the clock
+	u32 bpmp_sel = 4;
+	for (u32 i = 0; i < sizeof(bpmp_clock_opt_vals); i++)
+	{
+		if (bpmp_clock_opt_vals[i] == n_cfg.bpmp_clock)
+		{
+			bpmp_sel = i;
+			break;
+		}
+	}
+	lv_ddlist_set_selected(ddlist_bpmp, bpmp_sel);
+	lv_obj_align(ddlist_bpmp, label_bpmp, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 4, 0);
+	lv_ddlist_set_action(ddlist_bpmp, _bpmp_clock_action);
+	lv_obj_set_top(ddlist_bpmp, true);
+
+	if (hekate_bg)
+	{
+		lv_ddlist_set_style(ddlist_bpmp, LV_DDLIST_STYLE_BG, &ddlist_transp_bg);
+		lv_ddlist_set_style(ddlist_bpmp, LV_DDLIST_STYLE_BGO, &ddlist_transp_bg);
+		lv_ddlist_set_style(ddlist_bpmp, LV_DDLIST_STYLE_PR, &ddlist_transp_sel);
+		lv_ddlist_set_style(ddlist_bpmp, LV_DDLIST_STYLE_SEL, &ddlist_transp_sel);
+	}
+
+	lv_obj_t *label_bpmp_hint = lv_label_create(h2, NULL);
+	lv_label_set_recolor(label_bpmp_hint, true);
+	lv_label_set_static_text(label_bpmp_hint,
+		"BPMP clock applied on Nyx boot.\n"
+		"#FF8000 608 MHz may be unstable, use at your own risk.#");
+	lv_obj_set_style(label_bpmp_hint, &hint_small_style);
+	lv_obj_align(label_bpmp_hint, label_bpmp, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
+
+	lv_obj_align(h2, h1, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI / 2, 0);
+
+	lv_obj_t *h3 = lv_cont_create(parent, NULL);
+	lv_cont_set_style(h3, &h_style);
+	lv_cont_set_fit(h3, false, true);
+	lv_obj_set_width(h3, (LV_HOR_RES / 9) * 4);
+	lv_obj_set_click(h3, false);
+	lv_cont_set_layout(h3, LV_LAYOUT_OFF);
+
+	label_sep = lv_label_create(h3, NULL);
+	lv_label_set_static_text(label_sep, "");
+
+	label_txt = lv_label_create(h3, NULL);
+	lv_label_set_static_text(label_txt, "Refresh Rate");
+	lv_obj_set_style(label_txt, th->label.prim);
+	lv_obj_align(label_txt, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
+
+	line_sep = lv_line_create(h3, NULL);
+	lv_line_set_points(line_sep, line_pp, 2);
+	lv_line_set_style(line_sep, th->line.decor);
+	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
+
+	lv_obj_t *btn_rate = lv_btn_create(h3, NULL);
+	display_rate_lbl = lv_label_create(btn_rate, NULL);
+	lv_btn_set_fit(btn_rate, true, true);
+	_display_rate_update_label();
+	lv_obj_align(btn_rate, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 8);
+	lv_btn_set_action(btn_rate, LV_BTN_ACTION_CLICK, _display_rate_btn_action);
+
+	lv_obj_t *label_rate_hint = lv_label_create(h3, NULL);
+	lv_label_set_recolor(label_rate_hint, true);
+	lv_label_set_static_text(label_rate_hint,
+		"Panel refresh rate, 60 Hz is stock.\n"
+		"#FF8000 Above 60 Hz is not supported by every console.#");
+	lv_obj_set_style(label_rate_hint, &hint_small_style);
+	lv_obj_align(label_rate_hint, btn_rate, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
+
+	lv_obj_align(h3, h1, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 4);
+
+	lv_obj_t *h4 = lv_cont_create(parent, NULL);
+	lv_cont_set_style(h4, &h_style);
+	lv_cont_set_fit(h4, false, true);
+	lv_obj_set_width(h4, (LV_HOR_RES / 9) * 4);
+	lv_obj_set_click(h4, false);
+	lv_cont_set_layout(h4, LV_LAYOUT_OFF);
+
+	label_sep = lv_label_create(h4, NULL);
+	lv_label_set_static_text(label_sep, "");
+
+	label_txt = lv_label_create(h4, NULL);
+	lv_label_set_static_text(label_txt, "Tests");
+	lv_obj_set_style(label_txt, th->label.prim);
+	lv_obj_align(label_txt, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
+
+	line_sep = lv_line_create(h4, NULL);
+	lv_line_set_points(line_sep, line_pp, 2);
+	lv_line_set_style(line_sep, th->line.decor);
+	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
+
+	lv_obj_t *label_sd = lv_label_create(h4, NULL);
+	lv_label_set_static_text(label_sd, SYMBOL_SD" SD Overclock");
+	lv_obj_set_style(label_sd, th->label.prim);
+	lv_obj_align(label_sd, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 8);
+
+	lv_obj_t *ddlist_sd = lv_ddlist_create(h4, NULL);
+	lv_ddlist_set_draw_arrow(ddlist_sd, true);
+	lv_ddlist_set_options(ddlist_sd,
+		"Do not override (Default)   \n"
+		"SDR125   \n"
+		"SDR142   \n"
+		"SDR166   \n"
+		"SDR200   \n"
+		"DDR208   ");
+
+	u32 sd_sel = 0;
+	for (u32 i = 0; i < sizeof(sd_oc_opt_vals); i++)
+	{
+		if (sd_oc_opt_vals[i] == h_cfg.sd_overclock)
+		{
+			sd_sel = i;
+			break;
+		}
+	}
+	lv_ddlist_set_selected(ddlist_sd, sd_sel);
+	lv_obj_align(ddlist_sd, label_sd, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 4, 0);
+	lv_ddlist_set_action(ddlist_sd, _sd_oc_action);
+	lv_obj_set_top(ddlist_sd, true);
+
+	if (hekate_bg)
+	{
+		lv_ddlist_set_style(ddlist_sd, LV_DDLIST_STYLE_BG, &ddlist_transp_bg);
+		lv_ddlist_set_style(ddlist_sd, LV_DDLIST_STYLE_BGO, &ddlist_transp_bg);
+		lv_ddlist_set_style(ddlist_sd, LV_DDLIST_STYLE_PR, &ddlist_transp_sel);
+		lv_ddlist_set_style(ddlist_sd, LV_DDLIST_STYLE_SEL, &ddlist_transp_sel);
+	}
+
+	lv_obj_t *label_sd_hint = lv_label_create(h4, NULL);
+	lv_label_set_recolor(label_sd_hint, true);
+	lv_label_set_static_text(label_sd_hint,
+		"SD card overclock applied on next boot.\n"
+		"#FF8000 May be unstable, use at your own risk.#");
+	lv_obj_set_style(label_sd_hint, &hint_small_style);
+	lv_obj_align(label_sd_hint, label_sd, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
+
+	lv_obj_align(h4, h3, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI / 2, 0);
+}
+
+void create_tab_options(lv_theme_t *th, lv_obj_t *parent)
+{
+	lv_obj_t *tv = lv_tabview_create(parent, NULL);
+
+	lv_obj_set_size(tv, LV_HOR_RES, 572);
+
+	static lv_style_t tabview_style;
+	lv_style_copy(&tabview_style, th->tabview.btn.rel);
+	tabview_style.body.padding.ver = LV_DPI / 8;
+
+	lv_tabview_set_style(tv, LV_TABVIEW_STYLE_BTN_REL, &tabview_style);
+	if (hekate_bg)
+	{
+		lv_tabview_set_style(tv, LV_TABVIEW_STYLE_BTN_PR, &tabview_btn_pr);
+		lv_tabview_set_style(tv, LV_TABVIEW_STYLE_BTN_TGL_PR, &tabview_btn_tgl_pr);
+	}
+
+	lv_tabview_set_sliding(tv, false);
+	lv_tabview_set_btns_pos(tv, LV_TABVIEW_BTNS_POS_BOTTOM);
+
+	lv_obj_t *tab1 = lv_tabview_add_tab(tv, "General");
+	lv_obj_t *tab2 = lv_tabview_add_tab(tv, "Advanced");
+
+	lv_obj_t *line_sep = lv_line_create(tv, NULL);
+	static const lv_point_t line_pp[] = { {0, 0}, { 0, LV_DPI / 4} };
+	lv_line_set_points(line_sep, line_pp, 2);
+	lv_line_set_style(line_sep, lv_theme_get_current()->line.decor);
+	lv_obj_align(line_sep, tv, LV_ALIGN_IN_BOTTOM_MID, -1, -LV_DPI * 2 / 12);
+
+	_create_tab_options_general(th, tab1);
+	_create_tab_options_advanced(th, tab2);
+
+	lv_obj_set_drag(lv_page_get_scrl(tab1), false);
+	lv_obj_set_drag(lv_page_get_scrl(tab2), false);
+
+	lv_tabview_set_tab_act(tv, 0, false);
 }

@@ -2426,6 +2426,8 @@ static void _nyx_main_menu(lv_theme_t * th)
 	lv_page_set_style(tab_info, LV_PAGE_STYLE_SCRL, &no_padding);
 
 	lv_obj_t *tab_options = lv_tabview_add_tab(tv, SYMBOL_SETTINGS" Options");
+	lv_page_set_style(tab_options, LV_PAGE_STYLE_BG, &no_padding);
+	lv_page_set_style(tab_options, LV_PAGE_STYLE_SCRL, &no_padding);
 
 	_create_tab_about(th, tab_about);
 	_create_tab_home(th, tab_home);
@@ -2465,10 +2467,12 @@ static void _nyx_main_menu(lv_theme_t * th)
 	lv_obj_set_pos(line, LV_DPI * 3 / 10, 63);
 
 	lv_obj_set_top(line, true);
+	status_bar.line_top = line;
 
 	line = lv_cont_create(lv_layer_top(), line);
 	lv_obj_set_pos(line, LV_DPI * 3 / 10, 656);
 	lv_obj_set_top(line, true);
+	status_bar.line_bottom = line;
 
 	// Option save button.
 	lv_tabview_set_tab_load_action(tv, _show_hide_save_button);
