@@ -204,6 +204,8 @@ static void _load_saved_configuration()
 					h_cfg.updater2p   = atoi(kv->val);
 				else if (!strcmp("display_refresh_rate", kv->key))
 					h_cfg.display_refresh_rate = atoi(kv->val);
+				else if (!strcmp("sdoverclock", kv->key))
+					h_cfg.sd_overclock = atoi(kv->val);
 				else if (!strcmp("bootprotect", kv->key))
 					h_cfg.bootprotect = atoi(kv->val);
 			}
@@ -444,6 +446,18 @@ void nyx_init_load_res()
 
 	// Load hekate/Nyx configuration.
 	_load_saved_configuration();
+
+	// Apply SD overclock selection if requested.
+	{
+		u32 _prev_sd_mode = sd_get_mode();
+		sd_set_oc_mode(h_cfg.sd_overclock);
+		if (sd_get_mode() != _prev_sd_mode)
+		{
+			sd_unmount();
+			sd_end();
+			sd_mount();
+		}
+	}
 
     bool trained = false;
 

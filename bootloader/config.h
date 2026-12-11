@@ -34,6 +34,7 @@ typedef struct _hekate_config
 	u32 updater2p;
 	u32 bootprotect;
 	u32 display_refresh_rate;
+	u32 sd_overclock;
 	// Global temporary config.
 	bool t210b01;
 	bool devmode;

@@ -1452,7 +1452,7 @@ static int _sd_storage_enable_DDR200(sdmmc_storage_t *storage, u8 *buf)
 			return 1;
 		DPRINTF("[SD] after setup clock DDR200\n");
 
-		if (sdmmc_tuning_execute(storage->sdmmc, SDHCI_TIMING_UHS_DDR200, MMC_SEND_TUNING_BLOCK))
+		if (sdmmc_tuning_execute(storage->sdmmc, SDHCI_TIMING_UHS_DDR200, SD_SEND_TUNING_BLOCK))
 			return 1;
 		DPRINTF("[SD] after tuning DDR200\n");
 
@@ -1554,22 +1554,47 @@ static int _sd_storage_set_uhs_bus_speed(sdmmc_storage_t *storage, u32 type)
 
 	case SDHCI_TIMING_UHS_SDR104:
 	case SDHCI_TIMING_UHS_SDR82:
+	case SDHCI_TIMING_UHS_SDR125:
+	case SDHCI_TIMING_UHS_SDR142:
+	case SDHCI_TIMING_UHS_SDR166:
+	case SDHCI_TIMING_UHS_SDR200:
 		// Fall through if not supported.
-		if (fmodes.access_mode & SD_MODE_UHS_SDR104)
 		{
-			type    = SDHCI_TIMING_UHS_SDR104;
+			bool force_oc = (type == SDHCI_TIMING_UHS_SDR125 || type == SDHCI_TIMING_UHS_SDR142 || type == SDHCI_TIMING_UHS_SDR166 ||
+							 type == SDHCI_TIMING_UHS_SDR200);
+			if ((fmodes.access_mode & SD_MODE_UHS_SDR104) || force_oc)
+			{
 			hs_type = UHS_SDR104_BUS_SPEED;
-			DPRINTF("[SD] setting bus speed to SDR104\n");
 			switch (type)
 			{
 			case SDHCI_TIMING_UHS_SDR104:
+				DPRINTF("[SD] setting bus speed to SDR104\n");
 				storage->csd.busspeed = 104;
 				break;
 			case SDHCI_TIMING_UHS_SDR82:
+				DPRINTF("[SD] setting bus speed to SDR82\n");
 				storage->csd.busspeed = 82;
 				break;
+			case SDHCI_TIMING_UHS_SDR125:
+				DPRINTF("[SD] setting bus speed to SDR125\n");
+				storage->csd.busspeed = 125;
+				break;
+			case SDHCI_TIMING_UHS_SDR142:
+				DPRINTF("[SD] setting bus speed to SDR142\n");
+				storage->csd.busspeed = 142;
+				break;
+			case SDHCI_TIMING_UHS_SDR166:
+				DPRINTF("[SD] setting bus speed to SDR166\n");
+				storage->csd.busspeed = 166;
+				break;
+			case SDHCI_TIMING_UHS_SDR200:
+				DPRINTF("[SD] setting bus speed to SDR200\n");
+				storage->csd.busspeed = 200;
+				break;
 			}
+			// Keep the requested custom clock type for setup_clock.
 			break;
+			}
 		}
 
 	case SDHCI_TIMING_UHS_SDR50:
@@ -1974,6 +1999,10 @@ static bool _sd_storage_get_bus_uhs_support(u32 bus_width, u32 type)
 	case SDHCI_TIMING_UHS_SDR50:
 	case SDHCI_TIMING_UHS_SDR104:
 	case SDHCI_TIMING_UHS_SDR82:
+	case SDHCI_TIMING_UHS_SDR125:
+	case SDHCI_TIMING_UHS_SDR142:
+	case SDHCI_TIMING_UHS_SDR166:
+	case SDHCI_TIMING_UHS_SDR200:
 	case SDHCI_TIMING_UHS_DDR50:
 	case SDHCI_TIMING_UHS_DDR200:
 		if (bus_width == SDMMC_BUS_WIDTH_4)

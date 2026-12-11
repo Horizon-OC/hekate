@@ -264,6 +264,10 @@
 #define SDHCI_TIMING_UHS_DDR50  12
 // SDR104 with a 163.2MHz -> 81.6MHz clock.
 #define SDHCI_TIMING_UHS_SDR82  13 // GC FPGA. Obsolete and Repurposed. MMC_HS50 -> SDR82.
+#define SDHCI_TIMING_UHS_SDR125 16 // Custom overclock mode. ~250MHz SDR (125 MB/s).
+#define SDHCI_TIMING_UHS_SDR142 17 // Custom overclock mode. ~285MHz SDR (142 MB/s).
+#define SDHCI_TIMING_UHS_SDR166 18 // Custom overclock mode. ~333MHz SDR (166 MB/s).
+#define SDHCI_TIMING_UHS_SDR200 19 // Custom overclock mode. ~400MHz SDR (200 MB/s).
 #define SDHCI_TIMING_MMC_HS100  14 // GC ASIC.
 #define SDHCI_TIMING_UHS_DDR200 15
 

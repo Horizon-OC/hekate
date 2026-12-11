@@ -31,8 +31,12 @@ enum
 	SD_4BIT_HS25  = 2,
 	SD_UHS_SDR82  = 3,
 	SD_UHS_SDR104 = 4,
+	SD_UHS_SDR125 = 5,
+	SD_UHS_SDR142 = 6,
+	SD_UHS_SDR166 = 7,
+	SD_UHS_SDR200 = 8,
 #ifdef BDK_SDMMC_UHS_DDR200_SUPPORT
-    SD_UHS_DDR208 = 5
+    SD_UHS_DDR208 = 9
 #endif
 
 };
@@ -54,6 +58,7 @@ bool sd_get_card_removed();
 bool sd_get_card_initialized();
 bool sd_get_card_mounted();
 u32  sd_get_mode();
+void sd_set_oc_mode(u32 oc);
 int  sd_init_retry(bool power_cycle);
 int  sd_initialize(bool power_cycle);
 int  sd_mount();

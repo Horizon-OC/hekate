@@ -338,6 +338,10 @@ int sdmmc_setup_clock(sdmmc_t *sdmmc, u32 type)
 	case SDHCI_TIMING_UHS_SDR50: // T210 Errata: the host must be set to SDR104 to WAR a CRC issue.
 	case SDHCI_TIMING_UHS_SDR104:
 	case SDHCI_TIMING_UHS_SDR82:
+	case SDHCI_TIMING_UHS_SDR125:
+	case SDHCI_TIMING_UHS_SDR142:
+	case SDHCI_TIMING_UHS_SDR166:
+	case SDHCI_TIMING_UHS_SDR200:
 	case SDHCI_TIMING_MMC_HS100:
 		sdmmc->regs->hostctl2  = (sdmmc->regs->hostctl2 & (~SDHCI_CTRL_UHS_MASK)) | UHS_SDR104_BUS_SPEED;
 		sdmmc->regs->hostctl2 |= SDHCI_CTRL_VDD_180;
@@ -743,7 +747,7 @@ static int sdmmc_tuning_execute_ddr200(sdmmc_t *sdmmc)
 
 	for (u32 i = 0; i < manual_tuning.num_iter; i++)
 	{
-		_sdmmc_tuning_execute_once(sdmmc, MMC_SEND_TUNING_BLOCK, i);
+		_sdmmc_tuning_execute_once(sdmmc, SD_SEND_TUNING_BLOCK, i);
 
 		// Save result for manual tuning.
 		int sampled = (sdmmc->regs->hostctl2 >> SDHCI_CTRL_TUNED_CLK_SHIFT) & 1;
@@ -769,6 +773,10 @@ int sdmmc_tuning_execute(sdmmc_t *sdmmc, u32 type, u32 cmd)
 	case SDHCI_TIMING_MMC_HS200:
 	case SDHCI_TIMING_UHS_SDR104:
 	case SDHCI_TIMING_UHS_SDR82:
+	case SDHCI_TIMING_UHS_SDR125:
+	case SDHCI_TIMING_UHS_SDR142:
+	case SDHCI_TIMING_UHS_SDR166:
+	case SDHCI_TIMING_UHS_SDR200:
 		num_iter = 128;
 		flag = (2 << 13); // 128 iterations.
 		break;
