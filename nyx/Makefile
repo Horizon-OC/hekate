@@ -37,7 +37,7 @@ OBJS += actmon audio bpmp ccplex clock di vic i2c irq timer \
 		fuse kfuse \
 		mc sdram minerva ramdisk \
 		sdmmc sdmmc_driver emmc sd nx_emmc_bis \
-		bm92t36 bq24193 max17050 max7762x max77620-rtc regulator_5v \
+		dpout usbpd bm92t36 bq24193 max17050 max7762x max77620-rtc regulator_5v \
 		touch joycon tmp451 fan \
 		usbd xusbd usb_descriptors usb_gadget_ums usb_gadget_hid \
 		hw_init mariko_mtc mtc_uncompress
@@ -60,6 +60,8 @@ OBJS += diskio ff ffunicode ffsystem \
 		lv_bar lv_btn lv_btnm lv_cb lv_cont lv_ddlist lv_img lv_kb lv_label lv_line lv_list lv_lmeter lv_mbox \
 		lv_page lv_roller lv_slider lv_sw lv_tabview lv_ta lv_win lv_log lv_imgbtn \
 		lv_theme lv_theme_hekate
+
+OBJS += bt gui_bt_pair
 
 OBJS := $(addsuffix .o, $(OBJS))
 OBJS := $(addprefix $(BUILDDIR)/, $(OBJS))

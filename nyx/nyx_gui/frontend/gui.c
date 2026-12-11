@@ -15,8 +15,12 @@
  */
 
 #include <stdlib.h>
+#include <string.h>
 
 #include <bdk.h>
+#include <display/tv/dpout.h>
+#include <display/tv/usbpd.h>
+#include <power/max77620.h>
 
 #include "gui.h"
 #include "gui_emummc_tools.h"
@@ -25,10 +29,13 @@
 #include "gui_info.h"
 #include "gui_options.h"
 #include "gui_l4t_oc.h"
+#include "gui_bt_pair.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
 #include <libs/lvgl/lvgl.h>
+#include <libs/lvgl/lv_draw/lv_draw_vbasic.h>
 #include "../gfx/logos-gui.h"
-
+#include <libs/lvgl/lv_misc/lv_math.h>
+#include "../gfx/gfx.h"
 #include "../config.h"
 #include <libs/fatfs/ff.h>
 
@@ -36,6 +43,11 @@ extern volatile boot_cfg_t *b_cfg;
 extern volatile nyx_storage_t *nyx_str;
 
 extern lv_res_t launch_payload(lv_obj_t *list);
+static void gui_tv_service(void);
+static bool gui_tv_console_dark(void);
+static void gui_tv_auto_configure(void);
+void gui_tv_shutdown(void);
+void gui_tv_resume_detection(void);
 
 static bool disp_init_done = false;
 static bool do_auto_reload = false;
@@ -314,23 +326,49 @@ exit:
 	timer = get_tmr_ms() + 2000;
 }
 
+static bool display_frame_dirty;
+static bool display_frame_ready;
+
 static void _disp_fb_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const lv_color_t *color_p)
 {
+	/* A refresh can contain many small rectangles. Wait once before updating
+	 * the source buffer, then present their completed frame together. */
+	/* TV-only mode turns the console panel off, so skip the VIC rotation
+	 * and console framebuffer copy entirely while docked. */
+	if (!display_frame_dirty && disp_init_done && !gui_tv_console_dark())
+		vic_wait_idle_poll(gui_bt_pair_poll);
+
 	// Draw to intermediate non-rotated framebuffer.
 	gfx_set_rect_pitch((u32 *)NYX_FB2_ADDRESS, (u32 *)color_p, 1280, x1, y1, x2, y2);
+	display_frame_dirty = true;
+	if ((x2 - x1 + 1) > 600)
+		display_frame_ready = true;
 
-	// Rotate and copy to visible framebuffer.
+	lv_flush_ready();
+}
+
+static void _disp_fb_present(uint32_t elapsed, uint32_t pixels)
+{
+	(void)elapsed;
+	(void)pixels;
+	if (!display_frame_dirty)
+		return;
+
+	/* LVGL calls this once after all dirty rectangles have been flushed.
+	 * Rotating the full frame per rectangle stalls input and scrolling. */
+	// Publish the shared source before either display engine consumes it.
 	if (disp_init_done)
-		vic_compose();
-
-	// Check if display init was done. If it's the first big draw, init.
-	if (!disp_init_done && ((x2 - x1 + 1) > 600))
+	{
+		if (!gui_tv_console_dark())
+			vic_compose_poll(gui_bt_pair_poll);
+	}
+	else if (display_frame_ready)
 	{
 		disp_init_done = true;
 		_nyx_disp_init();
 	}
-
-	lv_flush_ready();
+	display_frame_dirty = false;
+	display_frame_ready = false;
 }
 
 static touch_event_t touchpad;
@@ -388,14 +426,38 @@ static bool _fts_touch_read(lv_indev_data_t *data)
 
 static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 {
+	if (n_cfg.jc_disable && !gui_bt_pair_active())
+	{
+		data->state = LV_INDEV_STATE_REL;
+		return false;
+	}
+
 	// Poll Joy-Con.
-	jc_gamepad_rpt_t *jc_pad = joycon_poll();
+	jc_gamepad_rpt_t *jc_pad = gui_bt_pair_merge(n_cfg.jc_disable ? NULL : joycon_poll());
 
 	if (!jc_pad)
 	{
 		data->state = LV_INDEV_STATE_REL;
 		return false;
 	}
+
+	static int bluetooth_side = -1;
+	bool wireless = gui_bt_pair_active();
+	bool use_right = n_cfg.jc_force_right;
+	if (wireless)
+	{
+		if (use_right && !jc_pad->conn_r && jc_pad->conn_l)
+			use_right = false;
+		else if (!use_right && !jc_pad->conn_l && jc_pad->conn_r)
+			use_right = true;
+		if (bluetooth_side != (int)use_right)
+		{
+			jc_drv_ctx.calibration_step = 0;
+			bluetooth_side = use_right;
+		}
+	}
+	else
+		bluetooth_side = -1;
 
 	// Take a screenshot if Capture button is pressed.
 	if (jc_pad->cap)
@@ -409,7 +471,7 @@ static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 	// Calibrate left stick.
 	if (jc_drv_ctx.calibration_step != JC_CAL_MAX_STEPS)
 	{
-		if (n_cfg.jc_force_right)
+		if (use_right)
 		{
 			if (jc_pad->conn_r
 				&& jc_pad->rstick_x > 0x400 && jc_pad->rstick_y > 0x400
@@ -450,9 +512,9 @@ static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 	}
 
 	// Re-calibrate on disconnection.
-	if (n_cfg.jc_force_right && !jc_pad->conn_r)
+	if (use_right && !jc_pad->conn_r)
 		jc_drv_ctx.calibration_step = 0;
-	else if (!n_cfg.jc_force_right && !jc_pad->conn_l)
+	else if (!use_right && !jc_pad->conn_l)
 		jc_drv_ctx.calibration_step = 0;
 
 	// Set button presses.
@@ -510,7 +572,7 @@ console:
 	}
 
 	// Calculate new cursor position.
-	if (!n_cfg.jc_force_right)
+	if (!use_right)
 	{
 		// Left stick X.
 		if (jc_pad->lstick_x <= jc_drv_ctx.cx_max && jc_pad->lstick_x >= jc_drv_ctx.cx_min)
@@ -671,6 +733,8 @@ static system_maintenance_tasks_t system_tasks;
 
 void manual_system_maintenance(bool refresh)
 {
+	// Long storage/USB operations also service wireless input cooperatively.
+	gui_bt_pair_poll();
 	for (u32 task_idx = 0; task_idx < (sizeof(system_maintenance_tasks_t) / sizeof(lv_task_t *)); task_idx++)
 	{
 		lv_task_t *task = system_tasks.tasks[task_idx];
@@ -2703,6 +2767,12 @@ static void _nyx_main_menu(lv_theme_t * th)
 	}
 }
 
+static void _joycon_boot_init(void *unused)
+{
+	(void)unused;
+	jc_init_hw();
+}
+
 void nyx_load_and_run()
 {
 	memset(&system_tasks, 0, sizeof(system_maintenance_tasks_t));
@@ -2715,11 +2785,12 @@ void nyx_load_and_run()
 	lv_disp_drv_init(&disp_drv);
 	disp_drv.disp_flush = _disp_fb_flush;
 	lv_disp_drv_register(&disp_drv);
+	lv_refr_set_monitor_cb(_disp_fb_present);
 
 	// Initialize Joy-Con.
 	if (!n_cfg.jc_disable)
 	{
-		lv_task_t *task_jc_init_hw = lv_task_create(jc_init_hw, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL);
+		lv_task_t *task_jc_init_hw = lv_task_create(_joycon_boot_init, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL);
 		lv_task_once(task_jc_init_hw);
 	}
 	lv_indev_drv_t indev_drv_jc;
@@ -2764,6 +2835,9 @@ void nyx_load_and_run()
 		lv_task_once(task_run_sd_errors);
 	}
 
+	// Start the optional dock watcher only after all GUI/input initialization.
+	gui_tv_auto_configure();
+
 	// Gui loop.
 	if (h_cfg.t210b01)
 	{
@@ -2771,6 +2845,7 @@ void nyx_load_and_run()
 		while (true)
 		{
 			lv_task_handler();
+			gui_tv_service();
 			usleep(400);
 		}
 	}
@@ -2782,9 +2857,220 @@ void nyx_load_and_run()
 			minerva_change_freq(FREQ_1600);  // Takes 295 us.
 
 			lv_task_handler();
+			gui_tv_service();
 
 			minerva_change_freq(FREQ_800);   // Takes 80 us.
 			usleep(125); // Min 20us.
 		}
 	}
+}
+#define TV_RUN_LIMIT_MS 45000
+#define TV_SERVICE_MS   100
+
+static struct {
+    dock_t dock;
+    dpout_sink_t sink;
+    dpout_video_t video;
+    pd_snapshot_t snap;
+    u32 *fb;
+    u32 started, retry_at, service_at, hpd_mux;
+    u8 rails[2];
+    bool running, mirrored, rails_saved, pad_saved;
+    bool hpd_gpio, hpd_oe, suspended, console_dark, hardware_exit;
+} tv;
+
+static bool gui_tv_console_dark(void)
+{
+    return tv.console_dark;
+}
+
+static void gui_tv_screen_configure(void)
+{
+    if (tv.mirrored && !tv.console_dark) {
+        display_backlight_brightness(0, 150);
+        tv.console_dark = true;
+        return;
+    }
+    if (!tv.mirrored && tv.console_dark) {
+        if (!tv.hardware_exit) {
+            int level = (int)h_cfg.backlight - 20;
+            if (level < 10) level = 10;
+            if (level > 200) level = 200;
+            display_backlight_brightness(level, 150);
+            lv_obj_invalidate(lv_scr_act());
+        }
+        tv.console_dark = false;
+    }
+}
+
+static void _stop(void)
+{
+    tv.mirrored = false;
+    gui_tv_screen_configure();
+    dpout_video_stop();
+    dock_stop(&tv.dock);
+    dpout_aux_end();
+
+    if (tv.pad_saved) {
+        PINMUX_AUX(0x19C) = tv.hpd_mux;
+        gpio_config(GPIO_PORT_CC, GPIO_PIN_1, tv.hpd_gpio);
+        gpio_output_enable(GPIO_PORT_CC, GPIO_PIN_1, tv.hpd_oe);
+        tv.pad_saved = false;
+    }
+    if (tv.rails_saved) {
+        i2c_send_byte(I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_LDO7_CFG, tv.rails[0]);
+        i2c_send_byte(I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_LDO8_CFG, tv.rails[1]);
+        tv.rails_saved = false;
+    }
+    tv.running = false;
+    tv.fb = NULL;
+}
+
+void gui_tv_shutdown(void)
+{
+    if (tv.running || tv.mirrored)
+        _stop();
+    tv.suspended = true;
+}
+
+void hw_display_external_end(void)
+{
+    gui_bt_pair_shutdown();
+    tv.hardware_exit = true;
+    gui_tv_shutdown();
+    tv.hardware_exit = false;
+}
+
+static void _cancel(void)
+{
+    _stop();
+    tv.suspended = true;
+}
+
+static void _begin(void)
+{
+    tv.started = get_tmr_ms();
+    memset(&tv.sink, 0, sizeof(tv.sink));
+    memset(&tv.video, 0, sizeof(tv.video));
+
+    tv.hpd_mux = PINMUX_AUX(0x19C);
+    tv.hpd_gpio = (GPIO(0x700) & GPIO_PIN_1) != 0;
+    tv.hpd_oe = (GPIO(0x710) & GPIO_PIN_1) != 0;
+    tv.pad_saved = true;
+
+    pd_snapshot(&tv.snap, false);
+    if (!tv.snap.ok) {
+        _stop();
+        tv.retry_at = get_tmr_ms() + 1000;
+        return;
+    }
+    if (i2c_recv_buf_small(&tv.rails[0], 1, I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_LDO7_CFG) ||
+        i2c_recv_buf_small(&tv.rails[1], 1, I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_LDO8_CFG)) {
+        _stop();
+        tv.retry_at = get_tmr_ms() + 1000;
+        return;
+    }
+
+    tv.rails_saved = true;
+    tv.fb = (u32 *)NYX_FB2_ADDRESS;
+    dpout_lane_test(false, false);
+    dock_start(&tv.dock);
+    tv.running = true;
+}
+
+static void gui_tv_service(void)
+{
+    static u32 calls;
+    if (++calls < 128)
+        return;
+    calls = 0;
+
+    u32 now = get_tmr_ms();
+    if ((u32)(now - tv.service_at) < TV_SERVICE_MS)
+        return;
+    tv.service_at = now;
+
+    if (tv.mirrored) {
+        if (!dpout_hpd()) {
+            gui_bt_pair_dock_stop();
+            _stop();
+            tv.retry_at = now + 1000;
+            return;
+        }
+        return;
+    }
+
+    if (tv.running) {
+        if (btn_read_vol() & BTN_VOL_DOWN) {
+            if (!gui_bt_pair_waiting())
+                _cancel();
+            return;
+        }
+        if ((u32)(now - tv.started) >= TV_RUN_LIMIT_MS) {
+            _stop();
+            tv.retry_at = now + 1000;
+            return;
+        }
+
+        dock_step(&tv.dock);
+        if (tv.dock.state == DOCK_FAILED) {
+            _stop();
+            tv.retry_at = now + 1000;
+            return;
+        }
+        if (tv.dock.state != DOCK_DONE)
+            return;
+        if (!tv.dock.dp_on || !tv.dock.hpd) {
+            _stop();
+            tv.retry_at = now + 1000;
+            return;
+        }
+
+        int r = dpout_aux_init();
+        if (!r)
+            r = dpout_probe_sink(&tv.sink);
+        if (!r)
+            r = dpout_video_start(&tv.video, &tv.sink, (u32)tv.fb);
+        tv.running = false;
+        if (r) {
+            _stop();
+            tv.retry_at = now + 1000;
+            return;
+        }
+        tv.mirrored = true;
+        gui_tv_screen_configure();
+        gui_bt_pair_show();
+        return;
+    }
+
+    bool inserted = false, dock = false;
+    if (pd_dock_attached(&inserted, &dock))
+        return;
+
+    if (!inserted) {
+        gui_bt_pair_dock_stop();
+        tv.suspended = false;
+        return;
+    }
+    if (tv.suspended || !dock)
+        return;
+    if ((s32)(now - tv.retry_at) < 0)
+        return;
+
+    gui_bt_pair_dock_start();
+    _begin();
+}
+
+static void gui_tv_auto_configure(void)
+{
+    tv.suspended = false;
+    tv.retry_at = 0;
+    tv.service_at = 0;
+}
+
+void gui_tv_resume_detection(void)
+{
+    tv.suspended = false;
+    tv.retry_at = 0;
+    tv.service_at = 0;
 }

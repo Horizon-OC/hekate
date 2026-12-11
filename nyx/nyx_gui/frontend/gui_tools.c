@@ -22,6 +22,7 @@
 #include "gui.h"
 #include "gui_tools.h"
 #include "gui_tools_partition_manager.h"
+#include "gui_bt_pair.h"
 #include "gui_emmc_tools.h"
 #include "fe_emummc_tools.h"
 #include "../config.h"
@@ -208,7 +209,10 @@ static lv_res_t _create_mbox_hid(usb_ctxt_t *usbs)
 	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_set_top(mbox, true);
 
+	gui_bt_pair_shutdown();
+	gui_tv_shutdown();
 	usb_device_gadget_hid(usbs);
+	gui_tv_resume_detection();
 
 	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
 
@@ -302,10 +306,13 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_set_top(mbox, true);
 
-	// Dim backlight.
+	gui_bt_pair_shutdown();
+	gui_tv_shutdown();
+	// Dim backlight after restoring the console display.
 	display_backlight_brightness(20, 1000);
 
 	usb_device_gadget_ums(usbs);
+	gui_tv_resume_detection();
 
 	// Restore backlight.
 	display_backlight_brightness(h_cfg.backlight - 20, 1000);
