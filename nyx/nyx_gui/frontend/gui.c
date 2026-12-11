@@ -2630,6 +2630,9 @@ void nyx_load_and_run()
 	// Initialize temperature sensor.
 	tmp451_init();
 
+	// Initialize audio.
+	audio_init();
+
 	// Set hekate theme based on chosen hue.
 	lv_theme_t *th = lv_theme_hekate_init(n_cfg.theme_bg, n_cfg.theme_color, NULL);
 	lv_theme_set_current(th);
