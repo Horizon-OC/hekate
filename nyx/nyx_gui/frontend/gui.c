@@ -43,6 +43,7 @@ extern volatile boot_cfg_t *b_cfg;
 extern volatile nyx_storage_t *nyx_str;
 
 extern lv_res_t launch_payload(lv_obj_t *list);
+extern bpmp_freq_t bpmp_fid_current;
 static void gui_tv_service(void);
 static bool gui_tv_console_dark(void);
 static void gui_tv_auto_configure(void);
@@ -76,6 +77,8 @@ lv_style_t tabview_btn_pr, tabview_btn_tgl_pr;
 lv_style_t mbox_darken;
 
 char *text_color;
+
+volatile u32 _fps_frames = 0;
 
 typedef struct _jc_lv_driver_t
 {
@@ -361,6 +364,7 @@ static void _disp_fb_present(uint32_t elapsed, uint32_t pixels)
 	{
 		if (!gui_tv_console_dark())
 			vic_compose_poll(gui_bt_pair_poll);
+		_fps_frames++;
 	}
 	else if (display_frame_ready)
 	{
@@ -1614,6 +1618,39 @@ static void _update_status_bar(void *params)
 	lv_obj_realign(status_bar.battery_more);
 }
 
+static void _update_fps(void *params)
+{
+	static u32 fps_last_ms = 0;
+
+	u32 now_ms  = get_tmr_ms();
+	u32 elapsed = now_ms - fps_last_ms;
+
+	if (fps_last_ms && elapsed)
+	{
+		char label[16];
+		u32 fps = (_fps_frames * 1000 + elapsed / 2) / elapsed;
+		s_printf(label, " %2d FPS", fps);
+		lv_label_set_text(status_bar.fps, label);
+		lv_obj_realign(status_bar.fps);
+	}
+
+	fps_last_ms = now_ms;
+	_fps_frames = 0;
+}
+
+static void _update_clocks(void *params)
+{
+	u32 bpmp_khz = clock_get_dev_freq(CLK_PTO_SCLK);
+	u32 emc_khz  = clock_get_dev_freq(CLK_PTO_EMC);
+
+	char label[48];
+	s_printf(label, "BPMP: %d.%d MHz\nRAM:  %d.%d MHz",
+		bpmp_khz / 1000, (bpmp_khz % 1000) / 100,
+		emc_khz / 1000, (emc_khz % 1000) / 100);
+	lv_label_set_text(status_bar.clocks, label);
+	lv_obj_realign(status_bar.clocks);
+}
+
 static lv_res_t _create_mbox_payloads(lv_obj_t *btn)
 {
 	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
@@ -2450,7 +2487,7 @@ static void _create_status_bar(lv_theme_t * th)
 	lv_label_set_text(lbl_left, SYMBOL_CLOCK" ");
 	lv_obj_align(lbl_left, NULL, LV_ALIGN_IN_LEFT_MID, LV_DPI * 6 / 11, 0);
 
-	// Time, temperature.
+	// Time, temperature, FPS.
 	lv_obj_t *lbl_time_temp = lv_label_create(status_bar_bg, NULL);
 	lv_label_set_text(lbl_time_temp, "00:00 "SYMBOL_DOT" "SYMBOL_TEMPERATURE" 00.0");
 	lv_obj_align(lbl_time_temp, lbl_left, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
@@ -2465,6 +2502,28 @@ static void _create_status_bar(lv_theme_t * th)
 	lv_label_set_text(lbl_degrees, "C");
 	lv_obj_align(lbl_degrees, lbl_left, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 50, LV_DPI / 14);
 	status_bar.temp_degrees = lbl_degrees;
+
+	lbl_left = lv_label_create(status_bar_bg, NULL);
+	lv_label_set_text(lbl_left, " "SYMBOL_DOT " " SYMBOL_REFRESH);
+	lv_obj_align(lbl_left, lbl_degrees, LV_ALIGN_OUT_RIGHT_MID, 0, 0);
+	status_bar.fps_symbol = lbl_left;
+
+	lv_obj_t *lbl_fps = lv_label_create(status_bar_bg, NULL);
+	lv_label_set_text(lbl_fps, " 0 FPS");
+	lv_obj_align(lbl_fps, lbl_left, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 50, 0);
+	status_bar.fps = lbl_fps;
+
+	lbl_left = lv_label_create(status_bar_bg, NULL);
+	lv_label_set_text(lbl_left, " "SYMBOL_DOT);
+	lv_obj_align(lbl_left, lbl_fps, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 8, 0);
+	status_bar.clocks_symbol = lbl_left;
+
+	lv_obj_t *lbl_clocks = lv_label_create(status_bar_bg, NULL);
+	lv_obj_set_style(lbl_clocks, &hint_small_style_white);
+	lv_label_set_text(lbl_clocks, " BPMP: ----.- MHz\nRAM:  ----.- MHz");
+	lv_obj_align(lbl_clocks, lbl_left, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 6, 0);
+	status_bar.clocks = lbl_clocks;
+
 
 	// Middle button.
 	//! TODO: Utilize it for more.
@@ -2525,11 +2584,16 @@ static lv_res_t _show_hide_save_button(lv_obj_t *tv, uint16_t tab_idx)
 		lv_btn_set_action(status_bar.mid, LV_BTN_ACTION_CLICK, _save_options_action);
 		lv_obj_set_opa_scale(status_bar.mid, LV_OPA_COVER);
 		lv_obj_set_click(status_bar.mid, true);
+		lv_obj_set_hidden(status_bar.clocks, true);
+		lv_obj_set_hidden(status_bar.clocks_symbol, true);
+
 	}
 	else
 	{
 		lv_obj_set_opa_scale(status_bar.mid, LV_OPA_0);
 		lv_obj_set_click(status_bar.mid, false);
+		lv_obj_set_hidden(status_bar.clocks, false);
+		lv_obj_set_hidden(status_bar.clocks_symbol, false);
 	}
 
 	nyx_check_ini_changes();
@@ -2714,6 +2778,8 @@ static void _nyx_main_menu(lv_theme_t * th)
 	system_tasks.task.status_bar = lv_task_create(_update_status_bar, 5000, LV_TASK_PRIO_LOW, NULL);
 	lv_task_ready(system_tasks.task.status_bar);
 
+	lv_task_create(_update_fps, 1000, LV_TASK_PRIO_LOW, NULL);
+	lv_task_create(_update_clocks, 1000, LV_TASK_PRIO_LOW, NULL);
 	lv_task_create(_check_sd_card_removed, 2000, LV_TASK_PRIO_LOWEST, NULL);
 
 	task_emmc_errors = lv_task_create(_nyx_emmc_issues_warning, 2000, LV_TASK_PRIO_LOWEST, NULL);

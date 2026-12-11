@@ -1635,6 +1635,8 @@ static lv_res_t _action_win_nyx_options_close(lv_obj_t *btn)
 	lv_obj_set_opa_scale(status_bar.mid, LV_OPA_0);
 	lv_obj_set_click(status_bar.mid, false);
 
+	lv_obj_set_hidden(status_bar.clocks, false);
+	lv_obj_set_hidden(status_bar.clocks_symbol, false);
 
 	lv_res_t res = nyx_win_close_action(btn);
 
@@ -1762,6 +1764,8 @@ lv_res_t create_win_nyx_options(lv_obj_t *parrent_btn)
 
 	lv_obj_t *win = nyx_create_standard_window(SYMBOL_HOME" Nyx Settings", _action_win_nyx_options_close);
 
+	lv_obj_set_hidden(status_bar.clocks, true);
+	lv_obj_set_hidden(status_bar.clocks_symbol, true);
 
 	lv_win_add_btn(win, NULL, SYMBOL_KEY" Password", _action_win_nyx_options_passwd);
 
