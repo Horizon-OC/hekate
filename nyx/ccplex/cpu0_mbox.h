@@ -22,7 +22,7 @@
 #define CPU0_LOG_TEXT    2048u
 
 #define CPU0_MBOX_MAGIC  0x30555043u  /* 'CPU0' */
-#define CPU0_MBOX_FAULT  0x544C4146u  /* 'FALT' /
+#define CPU0_MBOX_FAULT  0x544C4146u  /* 'FALT' */
 
 #define CPU0_REQ_CHAINLOAD 1u         /* payload address BPMP jumps to */
 #define CPU0_REQ_POWER     2u         /* power_state_t                 */
