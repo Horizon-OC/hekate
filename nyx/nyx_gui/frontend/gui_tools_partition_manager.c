@@ -1173,14 +1173,10 @@ static lv_res_t _action_reboot_recovery(lv_obj_t * btns, const char * txt)
 		// Set id to Android.
 		strcpy((char *)b_cfg->id, "SWANDR");
 
-		void (*main_ptr)() = (void *)nyx_str->hekate;
-
-		// Deinit hardware.
 		sd_end();
-		hw_deinit(false);
 
 		// Chainload to hekate main.
-		(*main_ptr)();
+		nyx_chainload((u32)nyx_str->hekate);
 	}
 
 	return LV_RES_INV;

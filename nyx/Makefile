@@ -19,6 +19,7 @@ SOURCEDIR = nyx_gui
 BDKDIR := bdk
 BDKINC := -I../$(BDKDIR)
 VPATH = $(dir $(wildcard ./$(SOURCEDIR)/)) $(dir $(wildcard ./$(SOURCEDIR)/*/)) $(dir $(wildcard ./$(SOURCEDIR)/*/*/))
+VPATH += ccplex/
 VPATH += $(dir $(wildcard ./$(SOURCEDIR)/*/*/*/)) $(dir $(wildcard ./$(SOURCEDIR)/*/*/*/*/))
 VPATH += $(dir $(wildcard ../$(BDKDIR)/)) $(dir $(wildcard ../$(BDKDIR)/*/)) $(dir $(wildcard ../$(BDKDIR)/*/*/)) $(dir $(wildcard ../$(BDKDIR)/*/*/*/))
 
@@ -26,31 +27,29 @@ VPATH += $(dir $(wildcard ../$(BDKDIR)/)) $(dir $(wildcard ../$(BDKDIR)/*/)) $(d
 TRACK_CFLAGS = $(BUILDDIR)/.cflags
 TRACK_LDFLAGS = $(BUILDDIR)/.ldflags
 
-# Main and graphics.
-OBJS =  start exception_handlers nyx heap gfx \
+# Nyx runs on CPU0. BPMP only boots, trains DRAM and hosts it.
+
+# BPMP objects.
+OBJS =  start exception_handlers nyx heap gfx config cpu0_host cpu0_blob
+OBJS += bpmp ccplex clock di i2c irq timer gpio pinmux pmc uart fuse \
+		mc minerva mariko_mtc mtc_uncompress sdmmc sdmmc_driver emmc sd max7762x max77620-rtc hw_init \
+		btn ini util dirlist ianos elfload elfreloc_arm diskio ff ffunicode ffsystem
+
+# CPU0 objects: all of Nyx.
+CPU0_NAMES =  nyx heap gfx config \
 		gui gui_info gui_tools gui_options gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
 		gui_tools_files gui_bgm gui_l4t_oc fe_emummc_tools fe_emmc_tools
 
-# Hardware.
-OBJS += actmon audio bpmp ccplex clock di vic i2c irq timer \
-		gpio  pinmux pmc se smmu tsec uart \
-		fuse kfuse \
-		mc sdram minerva ramdisk \
-		sdmmc sdmmc_driver emmc sd nx_emmc_bis \
+CPU0_NAMES += actmon audio clock di vic i2c timer gpio pinmux pmc se smmu tsec uart fuse kfuse \
+		mc sdram ramdisk sdmmc sdmmc_driver emmc sd nx_emmc_bis \
 		dpout usbpd bm92t36 bq24193 max17050 max7762x max77620-rtc regulator_5v \
 		touch joycon tmp451 fan \
 		usbd xusbd usb_descriptors usb_gadget_ums usb_gadget_hid \
-		hw_init mariko_mtc mtc_uncompress
+		hw_init mtc_uncompress
 
-# Utilities.
-OBJS += btn dirlist ianos ini util config sprintf
+CPU0_NAMES += btn dirlist ianos ini util sprintf hos pkg1 pkg2
 
-# Horizon.
-OBJS += hos pkg1 pkg2
-
-# Libraries.
-OBJS += diskio ff ffunicode ffsystem \
-		elfload elfreloc_arm blz \
+CPU0_NAMES += diskio ff ffunicode ffsystem elfload elfreloc_arm blz bt gui_bt_pair \
 		lv_group lv_indev lv_obj lv_refr lv_style lv_vdb \
 		lv_draw lv_draw_rbasic lv_draw_vbasic lv_draw_arc lv_draw_img \
 		lv_draw_label lv_draw_line lv_draw_rect lv_draw_triangle \
@@ -61,7 +60,8 @@ OBJS += diskio ff ffunicode ffsystem \
 		lv_page lv_roller lv_slider lv_sw lv_tabview lv_ta lv_win lv_log lv_imgbtn \
 		lv_theme lv_theme_hekate
 
-OBJS += bt gui_bt_pair
+# CPU0's own parts (ccplex/).
+CPU0_NAMES += cpu0_start cpu0_main cpu0_libc cpu0_stubs
 
 OBJS := $(addsuffix .o, $(OBJS))
 OBJS := $(addprefix $(BUILDDIR)/, $(OBJS))
@@ -75,14 +75,14 @@ CUSTOMDEFINES := -DNYX_LOAD_ADDR=$(NYX_LOAD_ADDR) -DNYX_MAGIC=$(NYX_MAGIC)
 CUSTOMDEFINES += -DNYX_VER_MJ=$(NYXVERSION_MAJOR) -DNYX_VER_MN=$(NYXVERSION_MINOR) -DNYX_VER_HF=$(NYXVERSION_HOTFX) -DNYX_VER_RL=$(NYXVERSION_REL)
 
 # BDK defines.
-CUSTOMDEFINES += -DBDK_MINERVA_CFG_FROM_RAM -DBDK_HW_EXTRA_DEINIT -DBDK_SDMMC_EXTRA_PRINT -DBDK_SDMMC_UHS_DDR200_SUPPORT
+CUSTOMDEFINES += -DBDK_MINERVA_CFG_FROM_RAM -DBDK_SDMMC_EXTRA_PRINT -DBDK_SDMMC_UHS_DDR200_SUPPORT
 CUSTOMDEFINES += -DGFX_INC=$(GFX_INC) -DFFCFG_INC=$(FFCFG_INC)
 
 #CUSTOMDEFINES += -DDEBUG
 
 # UART Logging: Max baudrate 12.5M. Disables Joycon on Nyx if UARTB or UARTC.
 # DEBUG_UART_PORT - 0: UART_A, 1: UART_B, 2: UART_C.
-#CUSTOMDEFINES += -DDEBUG_UART_BAUDRATE=115200 -DDEBUG_UART_INVERT=0 -DDEBUG_UART_PORT=0
+CUSTOMDEFINES += -DDEBUG_UART_BAUDRATE=1000000 -DDEBUG_UART_INVERT=0 -DDEBUG_UART_PORT=1
 
 # LvGL UART LOG.
 #CUSTOMDEFINES += -DDEBUG_UART_LV_LOG
@@ -106,6 +106,46 @@ endif
 
 ################################################################################
 
+.DEFAULT_GOAL := all
+
+CPU0_BUILDDIR := ./../build/nyx_cpu0
+CPU0_OBJS := $(addprefix $(CPU0_BUILDDIR)/, $(addsuffix .o, $(CPU0_NAMES)))
+
+CPU0_ARCH := -march=armv7-a -mtune=cortex-a57 -marm -mfloat-abi=soft
+CPU0_CFLAGS = $(CPU0_ARCH) -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic \
+		-ffunction-sections -fdata-sections -std=gnu11 \
+		-Wall -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
+		$(CUSTOMDEFINES) -DNYX_CPU0_IMAGE -DBDK_HW_EXTRA_DEINIT \
+		$(BDKINC) -I../bdk/libs -I../bdk/libs/lvgl -Iccplex
+CPU0_LDFLAGS = $(CPU0_ARCH) -nostdlib -T ccplex/cpu0.ld -Wl,--gc-sections
+
+TRACK_CPU0 = $(CPU0_BUILDDIR)/.cflags
+
+$(CPU0_BUILDDIR):
+	@mkdir -p "$(CPU0_BUILDDIR)"
+
+$(TRACK_CPU0): | $(CPU0_BUILDDIR)
+	@echo '$(CPU0_CFLAGS)' | cmp -s - $@ || echo '$(CPU0_CFLAGS)' > $@
+
+$(CPU0_BUILDDIR)/%.o: %.c $(TRACK_CPU0) | $(CPU0_BUILDDIR)
+	@$(NYXECHO) Building $@
+	@$(CC) $(CPU0_CFLAGS) -MMD -MP -c $< -o $@
+
+$(CPU0_BUILDDIR)/%.o: %.S $(TRACK_CPU0) | $(CPU0_BUILDDIR)
+	@$(NYXECHO) Building $@
+	@$(CC) $(CPU0_CFLAGS) -MMD -MP -c $< -o $@
+
+$(CPU0_BUILDDIR)/cpu0.elf: $(CPU0_OBJS)
+	@$(CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) -lgcc -o $@
+
+$(CPU0_BUILDDIR)/cpu0.bin: $(CPU0_BUILDDIR)/cpu0.elf
+	@$(OBJCOPY) -S -O binary $< $@
+	@echo "CPU0 image: $$(wc -c < $@) Bytes"
+
+$(BUILDDIR)/cpu0_blob.o: $(CPU0_BUILDDIR)/cpu0.bin
+
+-include $(CPU0_OBJS:.o=.d)
+
 .PHONY: all clean
 
 all: $(TARGET).bin
@@ -118,6 +158,7 @@ all: $(TARGET).bin
 clean:
 	@rm -rf $(OBJS)
 	@rm -rf $(BUILDDIR)
+	@rm -rf $(CPU0_BUILDDIR)
 	@rm -rf $(OUTPUTDIR)
 
 $(TARGET).bin: $(BUILDDIR)/$(TARGET).elf

@@ -30,6 +30,7 @@
 
 #include "frontend/fe_emmc_tools.h"
 #include "frontend/gui.h"
+#include "../ccplex/cpu0_host.h"
 
 nyx_config n_cfg;
 hekate_config h_cfg;
@@ -42,6 +43,7 @@ const volatile ipl_ver_meta_t __attribute__((section ("._ipl_version"))) ipl_ver
 volatile nyx_storage_t *nyx_str = (nyx_storage_t *)NYX_STORAGE_ADDR;
 volatile boot_cfg_t *b_cfg;
 
+#ifdef NYX_CPU0_IMAGE
 char *emmcsn_path_impl(char *path, char *sub_dir, char *filename, sdmmc_storage_t *storage)
 {
 	static char emmc_sn[9] = {0};
@@ -151,17 +153,16 @@ lv_res_t launch_payload(lv_obj_t *list)
 	// Append relocator.
 	_reloc_append(PATCHED_RELOC_ENTRY, EXT_PAYLOAD_ADDR, ALIGN(size, 0x10));
 
-	hw_deinit(false);
-
 	// Launch our payload.
-	void (*payload_ptr)() = (void *)EXT_PAYLOAD_ADDR;
-	(*payload_ptr)();
+	nyx_chainload(EXT_PAYLOAD_ADDR);
 
 out:
 	sd_unmount();
 
 	return LV_RES_OK;
 }
+
+#endif
 
 static void _load_saved_configuration()
 {
@@ -286,6 +287,7 @@ skip_main_cfg_parse:
 	ini_free(&ini_nyx_sections);
 }
 
+#ifdef NYX_CPU0_IMAGE
 static int nyx_load_resources()
 {
 	FIL fp;
@@ -397,14 +399,97 @@ error_occured:
 	}
 }
 
-void nyx_init_load_res()
+// Leaves Nyx for a payload at addr, which runs on BPMP. The SD card must be ended.
+void nyx_chainload(u32 addr)
+{
+	nyx_cpu0_request(CPU0_REQ_CHAINLOAD, addr);
+}
+#else
+static void _set_saved_bpmp_clock()
+{
+	switch (n_cfg.bpmp_clock)
+	{
+	case 0:
+	case 1:
+		bpmp_clk_rate_set(BPMP_CLK_BIN0_BOOST);
+		break;
+	case 2:
+		bpmp_clk_rate_set(BPMP_CLK_BIN1_BOOST);
+		break;
+	case 3:
+		bpmp_clk_rate_set(BPMP_CLK_BIN2_BOOST);
+		break;
+	case 4:
+		bpmp_clk_rate_set(BPMP_CLK_BIN3_BOOST);
+		break;
+	case 6:
+		bpmp_clk_rate_set(BPMP_CLK_DEV_BOOST);
+		break;
+	case 5:
+	default:
+		bpmp_clk_rate_set(BPMP_CLK_NORMAL);
+		break;
+	}
+}
+
+static void _nyx_bpmp_init()
 {
 	bpmp_mmu_enable();
 	bpmp_clk_rate_get();
 
-	// Set a modest clock for init. It will be restored later if possible.
 	bpmp_clk_rate_set(BPMP_CLK_LOWEST_BOOST);
 
+	set_default_configuration();
+	set_nyx_default_configuration();
+
+	// Override DRAM ID if needed.
+	if (nyx_str->info_ex.magic == NYX_NEW_INFO && nyx_str->info_ex.rsvd_flags & RSVD_FLAG_DRAM_8GB)
+		fuse_force_8gb_dramid();
+
+	bool mounted = !sd_mount();
+	if (mounted)
+		_load_saved_configuration();
+
+	bool trained = false;
+
+	if (!h_cfg.t210b01 || n_cfg.train_mode != TRAIN_MODE_DISABLE) {
+		// Train DRAM and switch to max frequency.
+		minerva_init((minerva_str_t *)&nyx_str->minerva);
+
+		if (!h_cfg.t210b01)
+			minerva_change_freq(FREQ_1600);
+	}
+
+	if (h_cfg.t210b01 && n_cfg.train_mode != TRAIN_MODE_DISABLE) {
+		MarikoTrainMemory(&trained);
+
+		if (!trained) {
+			EPRINTF("Failed to train memory!");
+		}
+	}
+
+	// Initialize nyx cfg to lower clock on first boot.
+	// In case of lower binned SoC, this can help with hangs.
+	if (mounted && !n_cfg.bpmp_clock)
+	{
+		// Set lower clock and save it.
+		n_cfg.bpmp_clock = 2;
+		create_nyx_config_entry(false);
+
+		// Start at max clock and test it.
+		n_cfg.bpmp_clock = 0;
+	}
+
+	_set_saved_bpmp_clock();
+
+	if (mounted)
+		sd_end();
+}
+#endif
+
+#ifdef NYX_CPU0_IMAGE
+void nyx_init_load_res()
+{
 	// Set bootloader's default configuration.
 	set_default_configuration();
 	set_nyx_default_configuration();
@@ -465,67 +550,12 @@ void nyx_init_load_res()
 		}
 	}
 
-    bool trained = false;
-
-	if (!h_cfg.t210b01 || n_cfg.train_mode != TRAIN_MODE_DISABLE) {
-		// Train DRAM and switch to max frequency.
-		minerva_init((minerva_str_t *)&nyx_str->minerva);
-
-		if (!h_cfg.t210b01)
-			minerva_change_freq(FREQ_1600);
-	}
-
-    if (h_cfg.t210b01 && n_cfg.train_mode != TRAIN_MODE_DISABLE) {
-        MarikoTrainMemory(&trained);
-
-        if (!trained) {
-            EPRINTF("Failed to train memory!");
-        }
-    }
-
 	// Load Nyx resources.
 	if (nyx_load_resources())
 	{
 		// Try again.
 		if (nyx_load_resources())
 			_show_errors(SD_FILE_ERROR); // Fatal since resources are mandatory.
-	}
-
-	// Initialize nyx cfg to lower clock on first boot.
-	// In case of lower binned SoC, this can help with hangs.
-	if (!n_cfg.bpmp_clock)
-	{
-		// Set lower clock and save it.
-		n_cfg.bpmp_clock = 2;
-		create_nyx_config_entry(false);
-
-		// Start at max clock and test it.
-		n_cfg.bpmp_clock = 0;
-	}
-
-	// Set selected clock.
-	switch (n_cfg.bpmp_clock)
-	{
-	case 0:
-	case 1:
-		bpmp_clk_rate_set(BPMP_CLK_BIN0_BOOST);
-		break;
-	case 2:
-		bpmp_clk_rate_set(BPMP_CLK_BIN1_BOOST);
-		break;
-	case 3:
-		bpmp_clk_rate_set(BPMP_CLK_BIN2_BOOST);
-		break;
-	case 4:
-		bpmp_clk_rate_set(BPMP_CLK_BIN3_BOOST);
-		break;
-	case 6:
-		bpmp_clk_rate_set(BPMP_CLK_DEV_BOOST);
-		break;
-	case 5:
-	default:
-		bpmp_clk_rate_set(BPMP_CLK_NORMAL);
-		break;
 	}
 
 	// Load default launch icons and background if it exists.
@@ -535,12 +565,21 @@ void nyx_init_load_res()
 	sd_unmount();
 }
 
+void nyx_cpu0_main()
+{
+	b_cfg = (boot_cfg_t *)(nyx_str->hekate + 0x94);
+
+	// Load Nyx resources.
+	nyx_init_load_res();
+
+	// Initialize Nyx GUI and show it.
+	nyx_load_and_run();
+}
+#else
 void ipl_main()
 {
 	// Set heap address.
 	heap_init((void *)IPL_HEAP_START);
-
-	b_cfg = (boot_cfg_t *)(nyx_str->hekate + 0x94);
 
 #ifdef DEBUG_UART_PORT
 	// Enable the selected uart debug port.
@@ -558,13 +597,8 @@ void ipl_main()
 	uart_wait_xfer(DEBUG_UART_PORT, UART_TX_IDLE);
 #endif
 
-	// Initialize the rest of hw and load Nyx resources.
-	nyx_init_load_res();
-
-	// Initialize Nyx GUI and show it.
-	nyx_load_and_run();
-
-	// Halt BPMP if we managed to get out of execution.
-	while (true)
-		bpmp_halt();
+	// Train DRAM, then start Nyx on CPU0
+	_nyx_bpmp_init();
+	cpu0_host_run();
 }
+#endif

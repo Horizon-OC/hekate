@@ -25,6 +25,7 @@ extern u32 hw_rst_reason;
 
 void hw_init();
 void hw_deinit(bool keep_display);
+void hw_deinit_devices(); // With BDK_HW_EXTRA_DEINIT.
 void hw_config_arbiter(bool reset);
 u32  hw_get_chip_id();
 

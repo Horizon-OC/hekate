@@ -1010,13 +1010,9 @@ static void _launch_hos(u8 autoboot, u8 autoboot_list)
 	b_cfg->autoboot = autoboot;
 	b_cfg->autoboot_list = autoboot_list;
 
-	void (*main_ptr)() = (void *)nyx_str->hekate;
-
 	sd_end();
 
-	hw_deinit(false);
-
-	(*main_ptr)();
+	nyx_chainload((u32)nyx_str->hekate);
 }
 
 void reload_nyx(lv_obj_t *obj, bool force)
@@ -1045,13 +1041,9 @@ void reload_nyx(lv_obj_t *obj, bool force)
 	b_cfg->autoboot_list = 0;
 	b_cfg->extra_cfg = 0;
 
-	void (*main_ptr)() = (void *)nyx_str->hekate;
-
 	sd_end();
 
-	hw_deinit(false);
-
-	(*main_ptr)();
+	nyx_chainload((u32)nyx_str->hekate);
 }
 
 static lv_res_t reload_action(lv_obj_t *btns, const char *txt)

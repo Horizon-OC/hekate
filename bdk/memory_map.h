@@ -53,7 +53,12 @@
 #define  IPL_HEAP_SZ     (SZ_256M)
 
 #define SMMU_HEAP_ADDR 0x92000000
-/* --- Gap: 1280MB 0x96000000 - 0xE4FFFFFF --- */
+
+#define CPU0_IMG_BASE   0x84000000 // Text, data, BSS.
+#define CPU0_LOG_ADDR   0x84800000 // Text log
+#define CPU0_MBOX_ADDR  0x84801000 // Mailbox.
+#define CPU0_STACK_TOP  0x84A00000
+#define CPU0_HEAP_ADDR  0x84C00000 // Up to SMMU_HEAP_ADDR.
 
 // Virtual disk / Chainloader buffers.
 #define RAM_DISK_ADDR 0x95000000
@@ -92,7 +97,7 @@
 #define NYX_LV_VDB_ADR   0xF1000000
 #define  NYX_FB_SZ         0x384000 // 1280 x 720 x 4.
 #define NYX_LV_MEM_ADR   0xF1400000
-#define  NYX_LV_MEM_SZ    0x6600000 // 70MB.
+#define  NYX_LV_MEM_SZ    0x4600000 // 70MB, up to IPL_FB_ADDRESS.
 
 // Framebuffer addresses. !Do not change!
 #define IPL_FB_ADDRESS   0xF5A00000

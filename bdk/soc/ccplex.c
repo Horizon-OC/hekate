@@ -63,7 +63,7 @@ static void _ccplex_disable_power()
 		max7762x_regulator_enable(REGULATOR_CPU1, false);
 }
 
-void ccplex_boot_cpu0(u32 entry, bool lock)
+static void _ccplex_boot_cpu0(u32 entry, bool aarch64, bool lock)
 {
 	// Set ACTIVE_CLUSER to FAST.
 	FLOW_CTLR(FLOW_CTLR_BPMP_CLUSTER_CONTROL) &= ~CLUSTER_CTRL_ACTIVE_SLOW;
@@ -101,10 +101,10 @@ void ccplex_boot_cpu0(u32 entry, bool lock)
 	while (!(FLOW_CTLR(FLOW_CTLR_RAM_REPAIR) & RAM_REPAIR_STS))
 		;
 
-	EXCP_VEC(EVP_CPU_RESET_VECTOR) = 0;
+	EXCP_VEC(EVP_CPU_RESET_VECTOR) = aarch64 ? 0 : entry;
 
 	// Set reset vector.
-	SB(SB_AA64_RESET_LOW)  = entry | SB_AA64_RST_AARCH64_MODE_EN;
+	SB(SB_AA64_RESET_LOW)  = aarch64 ? (entry | SB_AA64_RST_AARCH64_MODE_EN) : 0;
 	SB(SB_AA64_RESET_HIGH) = 0;
 
 	// Non-secure reset vector write disable.
@@ -124,6 +124,16 @@ void ccplex_boot_cpu0(u32 entry, bool lock)
 	// Clear CPU0 reset.
 	// < 5.x: 0x411F000F, Clear CPU{0,1,2,3} POR and CORE, CX0, L2, and DBG reset.
 	CLOCK(CLK_RST_CONTROLLER_RST_CPUG_CMPLX_CLR) = BIT(30) | BIT(24) | BIT(16) | BIT(0);
+}
+
+void ccplex_boot_cpu0(u32 entry, bool lock)
+{
+	_ccplex_boot_cpu0(entry, true, lock);
+}
+
+void ccplex_boot_cpu0_a32(u32 entry, bool lock)
+{
+	_ccplex_boot_cpu0(entry, false, lock);
 }
 
 void ccplex_powergate_cpu0()

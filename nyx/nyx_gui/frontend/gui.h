@@ -104,4 +104,6 @@ void nyx_load_and_run();
 void gui_tv_shutdown(void);
 void gui_tv_resume_detection(void);
 
+void nyx_chainload(u32 addr);
+
 #endif

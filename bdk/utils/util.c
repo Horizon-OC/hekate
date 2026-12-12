@@ -272,6 +272,12 @@ void power_set_state(power_state_t state)
 {
 	u8 reg;
 
+#ifdef NYX_CPU0_IMAGE
+	extern void nyx_cpu0_power(u32 state);
+	sd_end();
+	nyx_cpu0_power(state);
+#endif
+
 	// Unmount and power down sd card.
 	sd_end();
 

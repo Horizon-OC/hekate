@@ -471,6 +471,19 @@ void hw_init()
 
 #ifdef BDK_HW_EXTRA_DEINIT
 __attribute__((weak)) void hw_display_external_end(void) {}
+
+void hw_deinit_devices()
+{
+	bq24193_set_input_current_limit(500);
+	bq24193_set_fast_charge_current_limit(1024);
+	vic_end();
+	tmp451_end();
+	fan_set_duty(0);
+	touch_power_off();
+	jc_deinit();
+	regulator_5v_disable(REGULATOR_5V_ALL);
+	audio_deinit();
+}
 #endif
 
 void hw_deinit(bool keep_display)
@@ -490,16 +503,7 @@ void hw_deinit(bool keep_display)
 
 
 #ifdef BDK_HW_EXTRA_DEINIT
-	// Disable temperature sensor, touchscreen, 5V regulators, Joy-Con and VIC.
-	bq24193_set_input_current_limit(500);
-	bq24193_set_fast_charge_current_limit(1024);
-	vic_end();
-	tmp451_end();
-	fan_set_duty(0);
-	touch_power_off();
-	jc_deinit();
-	regulator_5v_disable(REGULATOR_5V_ALL);
-	audio_deinit();
+	hw_deinit_devices();
 #endif
 
 	// Set DRAM clock to 204MHz.

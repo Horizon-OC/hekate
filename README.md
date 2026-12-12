@@ -7,6 +7,7 @@ It contains:
  - Docked support
  - Bluetooth support
  - Seamless UX
+ - Extremely fast Nyx (Nyx now runs on CPU0 instead of BPMP)
  - SDMMC overclock support for resiliant cards (SDR125/SDR142/SDR166/SDR200 custom)
    - in my testing my sd express card, SDR200 seems to be the limit
  - Audio
