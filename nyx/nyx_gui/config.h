@@ -66,6 +66,8 @@ typedef struct _nyx_config
 	u32 jc_force_right;
 	u32 bpmp_clock;
 	u32 train_mode;
+	u32 bgm_volume;    // 0 - 100 %.
+	char bgm_path[256]; // Looped WAV file. Empty for none.
 } nyx_config;
 
 extern hekate_config h_cfg;

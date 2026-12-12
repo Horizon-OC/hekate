@@ -416,6 +416,7 @@ static bool _ape_wait_bit0(u32 addr, bool want_set, u32 timeout_us) {
 
 static s16 _adma_ring[2u * ADMA_HALF_SAMPLES] __attribute__((aligned(16)));
 static bool _stream_running = false;
+static bool _bgm_running = false;
 static u32  _stream_next = 0;
 
 static void _admaif_tx_stop(void);
@@ -428,7 +429,7 @@ static bool _adma_ch0_stop(void)
     return _ape_wait_bit0(ADMA_CH0_STATUS, false, ADMA_DONE_TIMEOUT_US);
 }
 
-static bool _adma_ch0_arm(u32 src, u32 nbuf)
+static bool _adma_ch0_arm(u32 src, u32 len, u32 nbuf)
 {
     APE(I2S_RX_ENABLE(kI2sPorts[0].base)) = 1;
     if (!_ape_wait_bit0(I2S_RX_STATUS(kI2sPorts[0].base), true, ADMA_START_TIMEOUT_US))
@@ -442,7 +443,7 @@ static bool _adma_ch0_arm(u32 src, u32 nbuf)
             return false;
     }
 
-    APE(ADMA_CH0_LEN)      = ADMA_HALF_BYTES;
+    APE(ADMA_CH0_LEN)      = len;
     APE(ADMA_CH0_CFG_A)    = ADMA_CFG_A_VAL | ((ADMA_CH0_INDEX + 1u) << 28);
     APE(ADMA_CH0_SRC)      = src;
     APE(ADMA_CH0_EN)       = 0;
@@ -463,10 +464,9 @@ static void _audio_wait_vblank(u32 timeout_us) {
     }
 }
 
-bool audio_stream_start(void) {
-    if (_stream_running)
-        return true;
-
+/* Set up ADMAIF ch0 and loop ADMA over `nbuf` buffers of `len` bytes at `src`. */
+static bool _stream_begin(const void *src, u32 len, u32 nbuf)
+{
     APE(ADMAIF_CH0_TX_ENABLE) = 0;
     APE(ADMAIF_CH0_SOFT_RST) = 1;
 
@@ -483,15 +483,26 @@ bool audio_stream_start(void) {
     APE(AXBAR_I2S1_RX) = AXBAR_SRC_ADMAIF1;
     APE(ADMAIF_CH0_TX_ENABLE) = 1;
 
-    memset(_adma_ring, 0, sizeof(_adma_ring));
-    bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+    bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);   /* flush before DMA reads it */
 
     _audio_wait_vblank(20000u);
 
-    if (!_adma_ch0_arm((u32)_adma_ring, 2u)) {
+    if (!_adma_ch0_arm((u32)src, len, nbuf)) {
         _admaif_tx_stop();
         return false;
     }
+    return true;
+}
+
+bool audio_stream_start(void) {
+    if (_stream_running)
+        return true;
+
+    audio_bgm_stop();
+
+    memset(_adma_ring, 0, sizeof(_adma_ring));
+    if (!_stream_begin(_adma_ring, ADMA_HALF_BYTES, 2u))
+        return false;
 
     _stream_next = 0;
     _stream_running = true;
@@ -527,6 +538,7 @@ void audio_stream_stop(void) {
 }
 
 static void _admaif_tx_stop(void) {
+    _bgm_running = false;
     if (!(APE(ADMAIF_CH0_TX_ENABLE) & 1)) {
         return;
     }
@@ -751,4 +763,28 @@ void audio_set_sample_rate(u32 rate)
     /* sysclk = 256*fs, 64fs BCLK, 16-bit I2S1. */
     _codec_rmw(0x73, (u16)~((1u << 15) | (7u << 12)), (u16)(0u << 12));
     _codec_rmw(0x70, (u16)~0x000Cu, 0x0000); /* I2S1 data length = 16-bit */
+}
+
+bool audio_bgm_start(const s16 *pcm, u32 bytes, u32 sample_rate) {
+    if (!_audio_initialized || !pcm || bytes < 4u)
+        return false;
+
+    audio_stream_stop();
+    audio_set_sample_rate(sample_rate);
+    audio_unmute_all();
+
+    _bgm_running = _stream_begin(pcm, bytes & ~3u, 1u);
+    return _bgm_running;
+}
+
+void audio_bgm_stop(void) {
+    if (_bgm_running)
+        audio_mute_all();
+}
+
+void audio_set_digital_volume(u32 pct) {
+    u32 v = pct ? 0xAFu - (100u - MIN(pct, 100u)) : 0u;
+
+    if (_audio_initialized)
+        _codec_w(0x19, (u16)((v << 8) | v));
 }

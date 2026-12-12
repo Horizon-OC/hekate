@@ -1,0 +1,388 @@
+/*
+ * Copyright (c) 2026 Souldbminer
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms and conditions of the GNU General Public License,
+ * version 2, as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include <string.h>
+
+#include <bdk.h>
+
+#include "gui.h"
+#include "gui_bgm.h"
+#include "../config.h"
+#include <libs/fatfs/ff.h>
+
+/* ~15mins of 44.1khz stereo audio */
+#define BGM_BUF_SZ (168 * SZ_1M)
+#define BGM_CONV_SZ SZ_32K
+
+#define BGM_CHUNK_SZ SZ_512K
+#define BGM_CLEAR_SZ SZ_4M
+#define BGM_LOAD_PERIOD  5
+
+static s16* bgm_buf = NULL;
+static u32 bgm_bytes = 0;
+static u32 bgm_rate = 0;
+static bool bgm_paused = false;
+static lv_obj_t* bgm_vol_lbl = NULL;
+
+static lv_task_t *load_task = NULL;
+static FIL load_fp;
+static bool load_open = false;
+static bool load_unmount = false;
+static char load_path[sizeof(((nyx_config *)0)->bgm_path)];
+static wav_info_t load_wav;
+static u32 load_file_size = 0;
+static u32 load_frames = 0;
+static u32 load_cleared = 0;
+static u32 load_done = 0;
+
+const char *wav_parse(FIL *fp, wav_info_t *info)
+{
+	char id[4];
+	u32  size;
+	UINT br;
+	u16  format = 0;
+
+	memset(info, 0, sizeof(wav_info_t));
+
+	if (f_read(fp, id, 4, &br) != FR_OK || br != 4 || memcmp(id, "RIFF", 4))
+		return "Not a RIFF file.";
+	f_read(fp, &size, 4, &br);
+	if (f_read(fp, id, 4, &br) != FR_OK || br != 4 || memcmp(id, "WAVE", 4))
+		return "Not a WAVE file.";
+
+	while (true)
+	{
+		if (f_read(fp, id, 4, &br) != FR_OK || br != 4)
+			break;
+		if (f_read(fp, &size, 4, &br) != FR_OK || br != 4)
+			break;
+
+		u32 start = f_tell(fp);
+		if (!memcmp(id, "fmt ", 4))
+		{
+			u32 byte_rate;
+			u16 block_align;
+			f_read(fp, &format, 2, &br);
+			f_read(fp, &info->channels, 2, &br);
+			f_read(fp, &info->sample_rate, 4, &br);
+			f_read(fp, &byte_rate, 4, &br);
+			f_read(fp, &block_align, 2, &br);
+			f_read(fp, &info->bits, 2, &br);
+		}
+		else if (!memcmp(id, "data", 4))
+		{
+			info->data_offset = start;
+			info->data_size = size;
+		}
+
+		if (size > f_size(fp) - start)
+			break;
+		f_lseek(fp, start + size + (size & 1));
+	}
+
+	if (format != 1 || (info->bits != 8 && info->bits != 16) || info->channels == 0 || info->channels > 2 ||
+		!info->sample_rate || !info->data_size)
+		return "Unsupported WAV format.";
+
+	f_lseek(fp, info->data_offset);
+
+	return NULL;
+}
+
+static bool _bgm_read(FIL *fp, const wav_info_t *wav, s16 *out, u32 frames)
+{
+	UINT br;
+	u32 frame_size = wav->channels * (wav->bits / 8);
+
+	if (wav->bits == 16 && wav->channels == 2)
+		return f_read(fp, out, frames * 4, &br) == FR_OK && br == frames * 4;
+
+	u8 *conv = malloc(BGM_CONV_SZ);
+	bool ok = true;
+
+	while (frames && ok)
+	{
+		u32 num = MIN(frames, BGM_CONV_SZ / frame_size);
+		ok = f_read(fp, conv, num * frame_size, &br) == FR_OK && br == num * frame_size;
+
+		for (u32 i = 0; ok && i < num; i++)
+		{
+			for (u32 ch = 0; ch < 2; ch++)
+			{
+				u32 src = i * wav->channels + (wav->channels == 2 ? ch : 0);
+				*out++ = wav->bits == 16 ? ((s16 *)conv)[src] : (s16)((conv[src] - 128) << 8);
+			}
+		}
+		frames -= num;
+	}
+
+	free(conv);
+
+	return ok;
+}
+
+static void _bgm_halt()
+{
+	audio_bgm_stop();
+
+	audio_set_digital_volume(100);
+}
+
+static void _bgm_play()
+{
+	if (!bgm_bytes || bgm_paused)
+		return;
+
+	audio_set_digital_volume(n_cfg.bgm_volume);
+	audio_bgm_start(bgm_buf, bgm_bytes, bgm_rate);
+}
+
+static void _bgm_load_stop()
+{
+	if (!load_task)
+		return;
+
+	lv_task_del(load_task);
+	load_task = NULL;
+
+	if (load_open)
+		f_close(&load_fp);
+	load_open = false;
+
+	if (load_unmount)
+		sd_unmount();
+}
+
+static void _bgm_load_step(void *params)
+{
+	if (bgm_paused)
+		return;
+
+	u32 total = load_frames * 4;
+	if (load_cleared < total)
+	{
+		u32 size = MIN(total - load_cleared, BGM_CLEAR_SZ);
+		memset((u8 *)bgm_buf + load_cleared, 0, size);
+		load_cleared += size;
+
+		return;
+	}
+
+	u32 pos = load_wav.data_offset + load_done * load_wav.channels * (load_wav.bits / 8);
+	u32 frames = MIN(load_frames - load_done, BGM_CHUNK_SZ / 4);
+
+	bool ok = !sd_mount();
+
+	if (ok && (!load_open || f_lseek(&load_fp, pos) != FR_OK))
+	{
+		load_open = f_open(&load_fp, load_path, FA_READ) == FR_OK;
+		ok = load_open && f_size(&load_fp) == load_file_size && f_lseek(&load_fp, pos) == FR_OK;
+	}
+
+	ok = ok && _bgm_read(&load_fp, &load_wav, bgm_buf + load_done * 2, frames);
+
+	if (ok)
+	{
+		bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+
+		bool first = !load_done;
+		load_done += frames;
+
+		if (first)
+		{
+			bgm_bytes = total;
+			bgm_rate = load_wav.sample_rate;
+			_bgm_play();
+		}
+
+		if (load_done < load_frames)
+			return;
+	}
+	else
+	{
+		_bgm_halt();
+		bgm_bytes = 0;
+	}
+
+	_bgm_load_stop();
+}
+
+static const char *_bgm_load_start(const char *path)
+{
+	if (strlen(path) >= sizeof(load_path))
+		return "Path is too long.";
+
+	bool sd_mounted = sd_get_card_mounted();
+
+	if (sd_mount())
+		return "Failed to init SD!";
+
+	const char *err = NULL;
+	wav_info_t wav;
+	u32 frames = 0;
+	u32 file_size = 0;
+	FIL *fp = malloc(sizeof(FIL));
+
+	if (f_open(fp, path, FA_READ) != FR_OK)
+		err = "Failed to open file.";
+	else
+	{
+		err = wav_parse(fp, &wav);
+		if (!err)
+		{
+			file_size = f_size(fp);
+			frames = MIN(wav.data_size, file_size - wav.data_offset) / (wav.channels * (wav.bits / 8));
+
+			if (!frames)
+				err = "Empty WAV file.";
+			else if (frames > BGM_BUF_SZ / 4)
+				err = "Too long for background music (15 minutes max).";
+		}
+
+		f_close(fp);
+	}
+
+	free(fp);
+
+	if (!sd_mounted)
+		sd_unmount();
+
+	if (err)
+		return err;
+
+	_bgm_load_stop();
+	_bgm_halt();
+	bgm_bytes = 0;
+
+	if (!bgm_buf)
+		bgm_buf = malloc(BGM_BUF_SZ);
+
+	strcpy(load_path, path);
+	load_wav = wav;
+	load_file_size = file_size;
+	load_frames = frames;
+	load_done = 0;
+	load_cleared = 0;
+	load_unmount = !sd_get_card_mounted();
+	load_task = lv_task_create(_bgm_load_step, BGM_LOAD_PERIOD, LV_TASK_PRIO_LOW, NULL);
+
+	return NULL;
+}
+
+void bgm_pause()
+{
+	bgm_paused = true;
+	_bgm_halt();
+}
+
+void bgm_resume()
+{
+	bgm_paused = false;
+	_bgm_play();
+}
+
+const char *bgm_set(const char *path)
+{
+	const char *err = _bgm_load_start(path);
+	if (err)
+		return err;
+
+	strcpy(n_cfg.bgm_path, path);
+	create_nyx_config_entry(false);
+
+	return NULL;
+}
+
+bool bgm_is_current(const char *path)
+{
+	return !strcmp(n_cfg.bgm_path, path);
+}
+
+void bgm_remove()
+{
+	_bgm_load_stop();
+	_bgm_halt();
+	bgm_bytes = 0;
+	n_cfg.bgm_path[0] = 0;
+	create_nyx_config_entry(false);
+}
+
+void bgm_boot_start()
+{
+	if (n_cfg.bgm_path[0])
+		_bgm_load_start(n_cfg.bgm_path);
+}
+
+static void _bgm_update_vol_label()
+{
+	char txt[32];
+	s_printf(txt, "Volume: %d%%", n_cfg.bgm_volume);
+	lv_label_set_text(bgm_vol_lbl, txt);
+}
+
+static lv_res_t _bgm_slider_action(lv_obj_t *slider)
+{
+	n_cfg.bgm_volume = lv_slider_get_value(slider);
+	if (bgm_bytes)
+		audio_set_digital_volume(n_cfg.bgm_volume);
+	_bgm_update_vol_label();
+
+	return LV_RES_OK;
+}
+
+static lv_res_t _bgm_dialog_action(lv_obj_t *btns, const char *txt)
+{
+	if (lv_btnm_get_pressed(btns) == 0)
+		bgm_remove();
+	else
+		create_nyx_config_entry(false);
+
+	return nyx_mbox_action(btns, txt);
+}
+
+lv_res_t bgm_volume_dialog(lv_obj_t *btn)
+{
+	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
+	lv_obj_set_style(dark_bg, &mbox_darken);
+	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
+
+	static const char *mbox_btn_map[] = { "\221Remove Music", "\221Close", "" };
+	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
+	lv_mbox_set_recolor_text(mbox, true);
+	lv_obj_set_width(mbox, LV_HOR_RES / 2);
+
+	char *text = malloc(sizeof(n_cfg.bgm_path) + 192);
+	s_printf(text, "#C7EA46 Background music#%s\n%s\n\n#888888 Long press WAV to set.#",
+		load_task ? " (loading)" : "", n_cfg.bgm_path[0] ? n_cfg.bgm_path : "Disabled");
+	lv_mbox_set_text(mbox, text);
+	free(text);
+
+	bgm_vol_lbl = lv_label_create(mbox, NULL);
+	_bgm_update_vol_label();
+
+	lv_obj_t *slider = lv_slider_create(mbox, NULL);
+	lv_obj_set_size(slider, LV_HOR_RES / 3, LV_DPI / 3);
+	lv_slider_set_range(slider, 0, 100);
+	lv_slider_set_value(slider, n_cfg.bgm_volume);
+	lv_slider_set_action(slider, _bgm_slider_action);
+
+	lv_mbox_add_btns(mbox, mbox_btn_map, _bgm_dialog_action);
+
+	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_set_top(mbox, true);
+
+	return LV_RES_OK;
+}

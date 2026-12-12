@@ -12,6 +12,7 @@ It contains:
  - Audio
    - Properly configure ALC5639 audio ic, with ADMA driver
    - WAV playback supported inside the file manager
+   - Background music
  
 # hekate - Nyx
 

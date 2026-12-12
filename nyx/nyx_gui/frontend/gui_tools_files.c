@@ -21,6 +21,7 @@
 
 #include "gui.h"
 #include "gui_tools_files.h"
+#include "gui_bgm.h"
 #include <libs/fatfs/ff.h>
 
 #define FM_PATH_SIZE     1024
@@ -508,70 +509,19 @@ static void _fm_play_wav(void)
 		return;
 	}
 
-	/* Parse RIFF/WAVE header. */
-	char riff[4], wave[4];
-	UINT br;
-	if (f_read(fp, riff, 4, &br) != FR_OK || br != 4 || memcmp(riff, "RIFF", 4) != 0)
+	wav_info_t wav;
+	const char *err = wav_parse(fp, &wav);
+	if (err)
 	{
 		f_close(fp); free(fp);
-		_fm_msg("#FFDD00 Not a RIFF file.#");
-		return;
-	}
-	u32 riff_size;
-	f_read(fp, &riff_size, 4, &br);
-	if (f_read(fp, wave, 4, &br) != FR_OK || br != 4 || memcmp(wave, "WAVE", 4) != 0)
-	{
-		f_close(fp); free(fp);
-		_fm_msg("#FFDD00 Not a WAVE file.#");
+		char msg[64];
+		s_printf(msg, "#FFDD00 %s#", err);
+		_fm_msg(msg);
 		return;
 	}
 
-	u16 audio_format = 0, channels = 0, bits = 0;
-	u32 sample_rate = 0, data_size = 0;
-	u32 data_offset = 0;
-
-	/* Walk chunks. */
-	while (true)
-	{
-		char chunk_id[4];
-		u32 chunk_size;
-		if (f_read(fp, chunk_id, 4, &br) != FR_OK || br != 4)
-			break;
-		if (f_read(fp, &chunk_size, 4, &br) != FR_OK || br != 4)
-			break;
-
-		if (memcmp(chunk_id, "fmt ", 4) == 0)
-		{
-			u32 fmt_pos = f_tell(fp);
-			f_read(fp, &audio_format, 2, &br);
-			f_read(fp, &channels, 2, &br);
-			f_read(fp, &sample_rate, 4, &br);
-			u32 byte_rate; f_read(fp, &byte_rate, 4, &br);
-			u16 block_align; f_read(fp, &block_align, 2, &br);
-			f_read(fp, &bits, 2, &br);
-			f_lseek(fp, fmt_pos + chunk_size);
-		}
-		else if (memcmp(chunk_id, "data", 4) == 0)
-		{
-			data_size = chunk_size;
-			data_offset = f_tell(fp);
-			f_lseek(fp, data_offset + chunk_size);
-		}
-		else
-		{
-			f_lseek(fp, f_tell(fp) + chunk_size);
-		}
-
-		if (chunk_size & 1)
-			f_lseek(fp, f_tell(fp) + 1);
-	}
-
-	if (audio_format != 1 || (bits != 8 && bits != 16) || channels == 0 || channels > 2 || data_size == 0)
-	{
-		f_close(fp); free(fp);
-		_fm_msg("#FFDD00 Unsupported WAV format.#");
-		return;
-	}
+	u16 channels = wav.channels, bits = wav.bits;
+	u32 sample_rate = wav.sample_rate, data_size = wav.data_size;
 
 	/* Create a simple player popup. */
 	fm_player_cancel = false;
@@ -633,11 +583,14 @@ static void _fm_play_wav(void)
 	lv_obj_set_top(win, true);
 	lv_task_handler();
 
+	/* Background music makes way for the player. */
+	bgm_pause();
+
 	/* Play back at the WAV's own sample rate. */
 	audio_set_sample_rate(sample_rate);
 	audio_unmute_all();
 
-	f_lseek(fp, data_offset);
+	f_lseek(fp, wav.data_offset);
 
 	fm_pb_fp = fp;
 	fm_pb_bits = bits;
@@ -670,6 +623,7 @@ static void _fm_pb_cleanup(void)
 	if (fm_pb_pcm) { free(fm_pb_pcm); fm_pb_pcm = NULL; }
 	if (fm_pb_fp) { f_close(fm_pb_fp); free(fm_pb_fp); fm_pb_fp = NULL; }
 	audio_stream_stop();
+	bgm_resume();
 	if (fm_player_win)
 	{
 		lv_obj_del(fm_player_win);
@@ -1547,6 +1501,33 @@ static lv_res_t _fm_tw_rename(lv_obj_t *btn)    { _fm_close_tools(); _fm_rename_
 static lv_res_t _fm_tw_delete(lv_obj_t *btn)    { _fm_close_tools(); _fm_delete_action(NULL);    return LV_RES_INV; }
 static lv_res_t _fm_tw_refresh(lv_obj_t *btn)   { _fm_close_tools(); _fm_refresh_action(NULL);   return LV_RES_INV; }
 
+static lv_res_t _fm_tw_bgm(lv_obj_t *btn)
+{
+	_fm_close_tools();
+
+	char path[FM_PATH_SIZE];
+	_fm_join(path, fm.cwd, fm.sel);
+
+	if (bgm_is_current(path))
+	{
+		bgm_remove();
+		_fm_msg("#C7EA46 Background music removed.#");
+		return LV_RES_INV;
+	}
+
+	const char *err = bgm_set(path);
+	if (err)
+	{
+		char msg[96];
+		s_printf(msg, "#FFDD00 %s#", err);
+		_fm_msg(msg);
+	}
+	else
+		_fm_msg("#C7EA46 Background music set.#\nSet volume in Nyx settings");
+
+	return LV_RES_INV;
+}
+
 static lv_res_t _fm_tools_close(lv_obj_t *btn)
 {
 	fm_tools_win = NULL;
@@ -1604,6 +1585,13 @@ static void _fm_open_tools(void)
 	_fm_tool_btn(win, lbl, 6, SYMBOL_KEYBOARD"  Rename",    _fm_tw_rename);
 	_fm_tool_btn(win, lbl, 7, SYMBOL_TRASH"  Delete",       _fm_tw_delete);
 	_fm_tool_btn(win, lbl, 8, SYMBOL_REFRESH"  Refresh",    _fm_tw_refresh);
+
+	if (fm.has_sel && !fm.sel_is_dir && _fm_is_wav(fm.sel))
+	{
+		char path[FM_PATH_SIZE];
+		_fm_join(path, fm.cwd, fm.sel);
+		_fm_tool_btn(win, lbl, 9, bgm_is_current(path) ? "Stop BG Music" : "Set as BG Music", _fm_tw_bgm);
+	}
 }
 
 static lv_res_t _fm_tools_action(lv_obj_t *btn)

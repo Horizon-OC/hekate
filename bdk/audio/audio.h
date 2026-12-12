@@ -29,6 +29,11 @@ bool audio_stream_ready(void);
 u32  audio_stream_put(const s16 *samples, u32 frames);
 void audio_stream_stop(void);
 
+bool audio_bgm_start(const s16 *pcm, u32 bytes, u32 sample_rate);
+void audio_bgm_stop(void);
+
+void audio_set_digital_volume(u32 pct);
+
 /* Mute all audio outputs. */
 void audio_mute_all(void);
 void audio_unmute_all(void);

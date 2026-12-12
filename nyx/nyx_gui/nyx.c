@@ -266,6 +266,10 @@ skip_main_cfg_parse:
 					n_cfg.bpmp_clock     = atoi(kv->val);
 				else if (!strcmp("trainmode", kv->key))
 					n_cfg.train_mode = atoi(kv->val);
+				else if (!strcmp("bgmvolume",    kv->key))
+					n_cfg.bgm_volume     = MIN(atoi(kv->val), 100);
+				else if (!strcmp("bgm",          kv->key) && strlen(kv->val) < sizeof(n_cfg.bgm_path))
+					strcpy(n_cfg.bgm_path, kv->val);
 			}
 
 			// Check if user canceled time setting before.

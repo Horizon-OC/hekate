@@ -20,6 +20,7 @@
 
 #include "gui.h"
 #include "gui_info.h"
+#include "gui_bgm.h"
 #include "../config.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
 #include <libs/lvgl/lvgl.h>
@@ -1768,6 +1769,7 @@ lv_res_t create_win_nyx_options(lv_obj_t *parrent_btn)
 	lv_obj_set_hidden(status_bar.clocks_symbol, true);
 
 	lv_win_add_btn(win, NULL, SYMBOL_KEY" Password", _action_win_nyx_options_passwd);
+	lv_win_add_btn(win, NULL, "Volume", bgm_volume_dialog);
 
 	static lv_style_t h_style;
 	lv_style_copy(&h_style, &lv_style_transp);
