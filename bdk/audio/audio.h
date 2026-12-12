@@ -23,8 +23,11 @@ void audio_init(void);
 void audio_deinit(void);
 void audio_set_sample_rate(u32 rate);
 
-/* Play a buffer of interleaved 16-bit stereo PCM */
-bool audio_play_pcm(const s16 *samples, u32 frames);
+#define AUDIO_STREAM_HALF_FRAMES 535u
+bool audio_stream_start(void);
+bool audio_stream_ready(void);
+u32  audio_stream_put(const s16 *samples, u32 frames);
+void audio_stream_stop(void);
 
 /* Mute all audio outputs. */
 void audio_mute_all(void);

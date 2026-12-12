@@ -33,7 +33,11 @@
 #define ADMAIF_CH0_TX_FIFO_CTRL  (APE_ADMAIF_BASE + 0x328)
 #define ADMAIF_CH0_TX_FIFO_WRITE (APE_ADMAIF_BASE + 0x32C)
 #define ADMAIF_TX_FIFO_CTRL_PIO  BIT(31)
-#define ADMAIF_TX_ACIF_FIFO_FULL (APE_ADMAIF_BASE + 0x744)
+#define ADMAIF_CH0_SOFT_RST      (APE_ADMAIF_BASE + 0x304)  /* write 1, self-clears (hekate) */
+/* hekate's CIF for stereo 16-bit: PACK16_EN | EXPAND | (ch-1)<<20 | (ch-1)<<16 | 16bit<<12 | 16bit<<8, threshold 0 */
+#define ADMAIF_CH0_CIF_VAL       0x40113340u
+/* hekate: (N-1)<<8 | (N/2-1)<<20 with a FIFO size N of 8 */
+#define ADMAIF_CH0_FIFO_VAL      0x00300700u
 
 #define AXBAR_I2S1_RX           (APE_AXBAR_BASE + 0x40)
 #define AXBAR_SRC_ADMAIF1       BIT(0)
@@ -42,7 +46,28 @@
 
 #define ADMA_GLOBAL_CMD         (APE_ADMA_BASE + 0xC00)
 #define ADMA_GLOBAL_SOFT_RST    (APE_ADMA_BASE + 0xC04)
-#define ADMA_CH0_CMD            (APE_ADMA_BASE + 0x00)
+#define ADMA_GLOBAL_CH_EN       (APE_ADMA_BASE + 0xC08)
+
+/* ADMA channel 0 register block (offsets as written by hekateboy FUN_00012700). */
+#define ADMA_CH0_CMD            (APE_ADMA_BASE + 0x00)  /* 1 = run, 0 = stop      */
+#define ADMA_CH0_STATUS         (APE_ADMA_BASE + 0x0C)  /* bit0 = busy            */
+#define ADMA_CH0_INT_STATUS     (APE_ADMA_BASE + 0x10)
+#define ADMA_CH0_INT_CLEAR      (APE_ADMA_BASE + 0x1C)
+#define ADMA_CH0_CFG_A          (APE_ADMA_BASE + 0x24)  /* (ch+1)<<28 | 0x4202   */
+#define ADMA_CH0_CFG_B          (APE_ADMA_BASE + 0x28)  /* (nbuf-1)<<28 | 0x400001 */
+#define ADMA_CH0_CFG_C          (APE_ADMA_BASE + 0x2C)  /* 0x300                  */
+#define ADMA_CH0_SRC            (APE_ADMA_BASE + 0x34)  /* DRAM source address    */
+#define ADMA_CH0_EN             (APE_ADMA_BASE + 0x3C)
+#define ADMA_CH0_LEN            (APE_ADMA_BASE + 0x44)  /* ring half length, bytes */
+#define ADMA_CH0_HALF           (APE_ADMA_BASE + 0x54)  /* bit0: half being played (0=A, 1=B) */
+
+#define ADMA_CFG_A_VAL          0x00004202u
+#define ADMA_CFG_B_VAL          0x00400001u
+#define ADMA_CFG_C_VAL          0x00000300u
+#define ADMA_CH0_INDEX          0u                      /* ch index used for CFG_A top nibble */
+#define ADMA_HALF_BYTES         0x85Cu                  /* one ring half: 535 stereo frames, as hekate */
+#define ADMA_START_TIMEOUT_US   1000u
+#define ADMA_DONE_TIMEOUT_US    100000u
 
 #define LOG(...) ((void)0)
 
@@ -55,6 +80,7 @@
 #define I2S1_CLK_SRC    ((0u << 29) | I2S1_MASTER_CLKEN | 0x9Eu)
 #define I2S1_BCLK_HZ    (PLLA_OUT0_HZ / 80u)
 #define I2S1_BITCNT     0x0000001Fu
+#define CODEC_SPK_VOL   0x0404u /* unmuted L/R speaker volume, as hekateboy sets it */
 #define CODEC_ADDA_CLK  0x3114u /* MCLK=1024*fs (pre_div=4), 64fs BCLK, 16-bit I2S1 */
 #define I2S1_CTRL_MASTER   BIT(10)
 #define I2S1_CTRL_VAL      0x10000403u
@@ -83,6 +109,7 @@ static const i2s_port_t kI2sPorts[] = {
 #undef I2S_CG
 #undef I2S_CTRL
 #define I2S_RX_ENABLE(b)     ((b) + 0x00)
+#define I2S_RX_STATUS(b)     ((b) + 0x0C)
 #define I2S_RX_CIF_CTRL(b)   ((b) + 0x20)
 #define I2S_RX_CTRL(b)       ((b) + 0x24)
 #define I2S_RX_SLOT_CTRL(b)  ((b) + 0x28)
@@ -210,6 +237,72 @@ static void _i2s_port_setup(const i2s_port_t *p, u32 clk_src_val)
     APE(I2S_RX_ENABLE(p->base)) = 1;
 }
 
+typedef struct {
+    u8  pr;
+    u8  reg;
+    u16 val;
+} codec_reg_t;
+
+static void _codec_write_table(const codec_reg_t *tbl, u32 count) {
+    for (u32 i = 0; i < count; i++) {
+        if (tbl[i].pr) {
+            _codec_pr_w(tbl[i].reg, tbl[i].val);
+        } else {
+            _codec_w(tbl[i].reg, tbl[i].val);
+        }
+    }
+}
+
+/* Icosa/Iowa */
+static const codec_reg_t kEqDefault[] = {
+    { 1, 0xA0, 0xED87 }, { 1, 0xA1, 0x0000 }, { 1, 0xAE, 0x1C10 }, { 1, 0xAF, 0x01F4 },
+    { 1, 0xB0, 0x1FB4 }, { 1, 0xB1, 0x004B }, { 1, 0xB2, 0x1FB4 }, { 1, 0xB3, 0x0800 },
+    { 1, 0xB4, 0x0800 },
+    { 0, 0xB1, 0x00C1 }, { 0, 0xB0, 0x6041 }, { 0, 0xB5, 0x1F80 }, { 0, 0xB6, 0x0480 },
+    { 0, 0xB4, 0x6B30 },
+};
+
+/* Hoag */
+static const codec_reg_t kEqHoag[] = {
+    { 1, 0xA0, 0x0893 }, { 1, 0xA1, 0x0000 }, { 1, 0xAE, 0x1C10 }, { 1, 0xAF, 0x01F4 },
+    { 1, 0xB0, 0x1FB4 }, { 1, 0xB1, 0x004B }, { 1, 0xB2, 0x1FB4 }, { 1, 0xB3, 0x0800 },
+    { 1, 0xB4, 0x0800 },
+    { 0, 0xB1, 0x00C1 }, { 0, 0xB0, 0x6041 }, { 0, 0xB5, 0x1F80 }, { 0, 0xB6, 0x0480 },
+    { 0, 0xB4, 0x6B30 },
+};
+
+/* Aula */
+static const codec_reg_t kEqAula[] = {
+    { 1, 0xA0, 0xE3F0 }, { 1, 0xA1, 0x0000 }, { 1, 0xAE, 0x1E88 }, { 1, 0xAF, 0x03EA },
+    { 1, 0xB0, 0x1FE2 }, { 1, 0xB1, 0x001E }, { 1, 0xB2, 0x1FE2 }, { 1, 0xB3, 0x0800 },
+    { 1, 0xB4, 0x066E },
+    { 0, 0xB1, 0x00E1 }, { 0, 0xB0, 0x6061 }, { 0, 0xB5, 0x1F00 }, { 0, 0xB6, 0x0480 },
+    { 0, 0xB4, 0x2B30 },
+};
+
+static void _codec_eq_setup(void)
+{
+    const codec_reg_t *eq = kEqDefault;
+    u32 hw_type = fuse_read_hw_type();
+
+    if (hw_type == FUSE_NX_HW_TYPE_HOAG) {
+        eq = kEqHoag;
+    } else if (hw_type == FUSE_NX_HW_TYPE_AULA) {
+        eq = kEqAula;
+    } else {
+        /* taken fom L4T */
+        static const u16 kBandPass[] = {
+            0xC5E9, 0x1A98, 0x1D2C, 0xC882, 0x1C10, 0x01F4,   /* 0xA2..0xA7 */
+            0xE904, 0x1C10, 0x01F4, 0xE904, 0x1C10, 0x01F4,   /* 0xA8..0xAD */
+        };
+        for (u32 i = 0; i < sizeof(kBandPass) / sizeof(kBandPass[0]); i++) {
+            _codec_pr_w(0xA2 + i, kBandPass[i]);
+        }
+    }
+
+    _codec_write_table(eq, sizeof(kEqDefault) / sizeof(kEqDefault[0]));
+}
+
 static void _codec_playback_setup(bool use_bclk_pll)
 {
     _codec_w(0x00, 0x0000);
@@ -220,7 +313,7 @@ static void _codec_playback_setup(bool use_bclk_pll)
     _codec_w(0x63, 0xA810 | 0x4008);
     msleep(10);
 
-    static const struct { u8 pr; u8 reg; u16 val; } kHosInit[] = {
+    static const codec_reg_t codecInitTable[] = {
         { 1, 0x1B, 0x0200 }, { 0, 0xFA, 0x3E01 }, { 0, 0x73, 0x8814 },
         { 1, 0x1D, 0x0347 }, { 1, 0x3D, 0x3600 }, { 1, 0x12, 0x0AA8 },
         { 1, 0x14, 0x8AAA }, { 1, 0x20, 0x6110 }, { 1, 0x21, 0xE0E0 }, { 1, 0x23, 0x1804 },
@@ -240,12 +333,8 @@ static void _codec_playback_setup(bool use_bclk_pll)
         { 0, 0x61, 0x8001 }, { 0, 0x62, 0x0000 }, { 0, 0x64, 0x0000 },
         { 0, 0x65, 0x3000 }, { 0, 0x66, 0xC000 },
     };
-    for (u32 i = 0; i < sizeof(kHosInit) / sizeof(kHosInit[0]); i++) {
-        if (kHosInit[i].pr)
-            _codec_pr_w(kHosInit[i].reg, kHosInit[i].val);
-        else
-            _codec_w(kHosInit[i].reg, kHosInit[i].val);
-    }
+
+    _codec_write_table(codecInitTable, sizeof(codecInitTable) / sizeof(codecInitTable[0]));
 
     _codec_rmw(0xFA, (u16)~0x0800u, 0x0000);
     _codec_w(0x73, CODEC_ADDA_CLK);
@@ -288,33 +377,7 @@ static void _codec_playback_setup(bool use_bclk_pll)
     _codec_w(0x02, 0xC8C8);
     _codec_w(0x19, 0xAFAF);
 
-    /* L4T / Switch EQ + DRC (odin). */
-    _codec_pr_w(0xa0, 0xed87);
-    _codec_pr_w(0xa1, 0x0000);
-    _codec_pr_w(0xa2, 0xc5e9);
-    _codec_pr_w(0xa3, 0x1a98);
-    _codec_pr_w(0xa4, 0x1d2c);
-    _codec_pr_w(0xa5, 0xc882);
-    _codec_pr_w(0xa6, 0x1c10);
-    _codec_pr_w(0xa7, 0x01f4);
-    _codec_pr_w(0xa8, 0xe904);
-    _codec_pr_w(0xa9, 0x1c10);
-    _codec_pr_w(0xaa, 0x01f4);
-    _codec_pr_w(0xab, 0xe904);
-    _codec_pr_w(0xac, 0x1c10);
-    _codec_pr_w(0xad, 0x01f4);
-    _codec_pr_w(0xae, 0x1c10);
-    _codec_pr_w(0xaf, 0x01f4);
-    _codec_pr_w(0xb0, 0x1fb4);
-    _codec_pr_w(0xb1, 0x004b);
-    _codec_pr_w(0xb2, 0x1fb4);
-    _codec_pr_w(0xb3, 0x0800);
-    _codec_pr_w(0xb4, 0x0800);
-    _codec_w(0xb1, 0x00c1);
-    _codec_w(0xb0, 0x6041);
-    _codec_w(0xb5, 0x1f80);
-    _codec_w(0xb6, 0x0480);
-    _codec_w(0xb4, 0x6b30);
+    _codec_eq_setup();
 
     _codec_rmw(0x63, 0xFFFF, 0x00E0);
     _codec_rmw(0x65, 0xFFFF, 0xC000);
@@ -340,59 +403,144 @@ static void _codec_playback_setup(bool use_bclk_pll)
     _codec_rmw(0x8E, (u16)~0x0004u, 0x0000);
 }
 
-static bool _fifo_write_word(u32 word)
-{
-    u32 deadline = get_tmr_us() + 5000u;
-    while (APE(ADMAIF_TX_ACIF_FIFO_FULL) & BIT(0)) {
+static bool _ape_wait_bit0(u32 addr, bool want_set, u32 timeout_us) {
+    u32 deadline = get_tmr_us() + timeout_us;
+    while (!!(APE(addr) & BIT(0)) != want_set) {
         if ((s32)(deadline - get_tmr_us()) <= 0)
             return false;
     }
-    APE(ADMAIF_CH0_TX_FIFO_WRITE) = word;
     return true;
 }
 
-static void _admaif_tx_stop(void)
-{
-    if (!(APE(ADMAIF_CH0_TX_ENABLE) & 1))
-        return;
+#define ADMA_HALF_SAMPLES   (ADMA_HALF_BYTES / 2u) /* s16 per half (1070) */
 
-    for (u32 i = 0; i < 64; i++) {
-        if (!_fifo_write_word(0))
-            break;
+static s16 _adma_ring[2u * ADMA_HALF_SAMPLES] __attribute__((aligned(16)));
+static bool _stream_running = false;
+static u32  _stream_next = 0;
+
+static void _admaif_tx_stop(void);
+
+static bool _adma_ch0_stop(void)
+{
+    APE(ADMA_CH0_CMD) = 0;
+    if (APE(ADMA_CH0_INT_STATUS) & BIT(0))
+        APE(ADMA_CH0_INT_CLEAR) = 1;
+    return _ape_wait_bit0(ADMA_CH0_STATUS, false, ADMA_DONE_TIMEOUT_US);
+}
+
+static bool _adma_ch0_arm(u32 src, u32 nbuf)
+{
+    APE(I2S_RX_ENABLE(kI2sPorts[0].base)) = 1;
+    if (!_ape_wait_bit0(I2S_RX_STATUS(kI2sPorts[0].base), true, ADMA_START_TIMEOUT_US))
+        return false;
+
+    if (!_ape_wait_bit0(ADMA_CH0_STATUS, false, ADMA_START_TIMEOUT_US)) {
+        APE(ADMA_GLOBAL_SOFT_RST) = 1;
+        _wait_soft_reset(ADMA_GLOBAL_SOFT_RST);
+        APE(ADMA_GLOBAL_CMD) = 1;
+        if (!_ape_wait_bit0(ADMA_CH0_STATUS, false, ADMA_DONE_TIMEOUT_US))
+            return false;
     }
+
+    APE(ADMA_CH0_LEN)      = ADMA_HALF_BYTES;
+    APE(ADMA_CH0_CFG_A)    = ADMA_CFG_A_VAL | ((ADMA_CH0_INDEX + 1u) << 28);
+    APE(ADMA_CH0_SRC)      = src;
+    APE(ADMA_CH0_EN)       = 0;
+    APE(ADMA_CH0_CFG_B)    = ADMA_CFG_B_VAL | ((nbuf - 1u) << 28);
+    APE(ADMA_CH0_CFG_C)    = ADMA_CFG_C_VAL;
+    APE(ADMA_GLOBAL_CH_EN) = 0;
+    APE(ADMA_CH0_CMD)      = 1;                         /* GO */
+    APE(ADMA_GLOBAL_CH_EN) = 7;
+    return true;
+}
+
+static void _audio_wait_vblank(u32 timeout_us) {
+    u32 deadline = get_tmr_us() + timeout_us;
+    DISPLAY_A(DC_CMD_INT_STATUS) = DC_CMD_INT_V_BLANK_INT;
+    while (!(DISPLAY_A(DC_CMD_INT_STATUS) & DC_CMD_INT_V_BLANK_INT)) {
+        if ((s32)(deadline - get_tmr_us()) <= 0)
+            return;
+    }
+}
+
+bool audio_stream_start(void) {
+    if (_stream_running)
+        return true;
+
+    APE(ADMAIF_CH0_TX_ENABLE) = 0;
+    APE(ADMAIF_CH0_SOFT_RST) = 1;
+
+    {
+        u32 deadline = get_tmr_us() + 1000u;
+        while (APE(ADMAIF_CH0_SOFT_RST) != 0) {
+            if ((s32)(deadline - get_tmr_us()) <= 0)
+                break;
+        }
+    }
+
+    APE(ADMAIF_CH0_TX_CIF_CTRL)  = ADMAIF_CH0_CIF_VAL;
+    APE(ADMAIF_CH0_TX_FIFO_CTRL) = ADMAIF_CH0_FIFO_VAL & ~ADMAIF_TX_FIFO_CTRL_PIO;
+    APE(AXBAR_I2S1_RX) = AXBAR_SRC_ADMAIF1;
+    APE(ADMAIF_CH0_TX_ENABLE) = 1;
+
+    memset(_adma_ring, 0, sizeof(_adma_ring));
+    bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+
+    _audio_wait_vblank(20000u);
+
+    if (!_adma_ch0_arm((u32)_adma_ring, 2u)) {
+        _admaif_tx_stop();
+        return false;
+    }
+
+    _stream_next = 0;
+    _stream_running = true;
+    return true;
+}
+
+bool audio_stream_ready(void) {
+    return _stream_running && ((APE(ADMA_CH0_HALF) & 1u) != _stream_next);
+}
+
+u32 audio_stream_put(const s16 *samples, u32 frames) {
+    if (!samples || frames == 0 || !audio_stream_ready()) {
+        return 0;
+    }
+
+    u32 n = MIN(frames, AUDIO_STREAM_HALF_FRAMES);
+    s16 *half = &_adma_ring[_stream_next * ADMA_HALF_SAMPLES];
+    memcpy(half, samples, n * 4u);
+    memset(half + n * 2u, 0, (AUDIO_STREAM_HALF_FRAMES - n) * 4u);
+    bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+
+    _stream_next ^= 1u;
+    return n;
+}
+
+void audio_stream_stop(void) {
+    if (_stream_running) {
+        _stream_running = false;
+        _adma_ch0_stop();
+        APE(ADMA_GLOBAL_CH_EN) = 0;
+    }
+    audio_mute_all();
+}
+
+static void _admaif_tx_stop(void) {
+    if (!(APE(ADMAIF_CH0_TX_ENABLE) & 1)) {
+        return;
+    }
+
+    _adma_ch0_stop();
     msleep(10);
     APE(ADMAIF_CH0_TX_ENABLE) = 0;
     APE(ADMAIF_CH0_TX_FIFO_CTRL) &= ~ADMAIF_TX_FIFO_CTRL_PIO;
 }
 
-void audio_mute_all(void)
-{
+void audio_mute_all(void) {
     _codec_rmw(0x02, 0xFFFF, 0x8080);
     _codec_rmw(0x01, 0xFFFF, 0x8080);
     _admaif_tx_stop();
-}
-
-bool audio_play_pcm(const s16 *samples, u32 frames)
-{
-    if (!samples || frames == 0)
-        return false;
-
-    APE(ADMAIF_CH0_TX_FIFO_CTRL) |= ADMAIF_TX_FIFO_CTRL_PIO;
-    APE(AXBAR_I2S1_RX) = AXBAR_SRC_ADMAIF1;
-    APE(ADMAIF_CH0_TX_ENABLE) = 1;
-
-    for (u32 i = 0; i < frames; i++) {
-        u32 word = ((u32)(u16)samples[i * 2 + 1] << 16) | (u32)(u16)samples[i * 2];
-        if (!_fifo_write_word(word))
-            goto timeout;
-    }
-
-    return true;
-
-timeout:
-    _admaif_tx_stop();
-    audio_mute_all();
-    return false;
 }
 
 static void _codec_hp_on(void)
@@ -474,7 +622,7 @@ void audio_deinit(void)
 
 void audio_unmute_all(void)
 {
-    _codec_w(0x01, 0x0000);
+    _codec_w(0x01, CODEC_SPK_VOL);
     _codec_w(0x02, 0x0000);
 }
 
@@ -495,7 +643,8 @@ void audio_switch_output(audio_output_t out)
         _codec_rmw(0x61, 0xFFFF, 0x0001); /* class-D amp power */
         _codec_rmw(0x65, 0xFFFF, 0x3000); /* SPKMIX power */
         _codec_rmw(0x66, 0xFFFF, 0xC000); /* SPKVOL power */
-        _codec_w(0x01, 0x0000);           /* unmute speakers */
+        _codec_eq_setup();                /* turn eq off with headphones */
+        _codec_w(0x01, CODEC_SPK_VOL);    /* unmute speakers */
     }
 }
 

@@ -88,13 +88,16 @@ static double fm_pb_lp_l = 0;
 static double fm_pb_lp_r = 0;
 static u32 fm_pb_frame_size = 0;
 static u32 fm_pb_chunk_frames = 2048;
-static u32 fm_pb_played = 0;
 static bool fm_pb_ok = true;
 static int fm_pb_bits = 16;
 static int fm_pb_channels = 2;
 static u32 fm_pb_sample_rate = 44100;
 static int fm_pb_volume_pct = 50;
 static lv_task_t *fm_pb_task = NULL;
+static u32 fm_pb_pend = 0;
+static u32 fm_pb_off = 0;
+static u32 fm_pb_stall_since = 0;
+static u32 fm_pb_tail = 0;
 static lv_obj_t *fm_view_ta = NULL;
 static lv_obj_t *fm_view_kb = NULL;
 static char fm_view_path[FM_PATH_SIZE];
@@ -641,18 +644,22 @@ static void _fm_play_wav(void)
 	fm_pb_channels = channels;
 	fm_pb_sample_rate = sample_rate;
 	fm_pb_frame_size = channels * (bits / 8);
-	fm_pb_chunk_frames = 4096;
+	fm_pb_chunk_frames = AUDIO_STREAM_HALF_FRAMES;
 	fm_pb_raw = malloc(fm_pb_chunk_frames * fm_pb_frame_size);
 	fm_pb_pcm = malloc(fm_pb_chunk_frames * 2 * sizeof(s16));
 	fm_pb_in_buf = malloc(8192 * 2 * sizeof(s16));
 	fm_pb_remaining = data_size;
-	fm_pb_played = 0;
 	fm_pb_ok = true;
 	fm_pb_src_pos = 0;
 	fm_pb_in_base = 0;
 	fm_pb_in_count = 0;
 	fm_pb_lp_l = 0;
 	fm_pb_lp_r = 0;
+	fm_pb_pend = 0;
+	fm_pb_off = 0;
+	fm_pb_stall_since = 0;
+	fm_pb_tail = 0;
+	fm_pb_ok = audio_stream_start();
 
 	fm_pb_task = lv_task_create(_fm_pb_task, 10, LV_TASK_PRIO_HIGH, NULL);
 }
@@ -662,7 +669,7 @@ static void _fm_pb_cleanup(void)
 	if (fm_pb_raw) { free(fm_pb_raw); fm_pb_raw = NULL; }
 	if (fm_pb_pcm) { free(fm_pb_pcm); fm_pb_pcm = NULL; }
 	if (fm_pb_fp) { f_close(fm_pb_fp); free(fm_pb_fp); fm_pb_fp = NULL; }
-	audio_mute_all();
+	audio_stream_stop();
 	if (fm_player_win)
 	{
 		lv_obj_del(fm_player_win);
@@ -691,73 +698,96 @@ static void _fm_pb_task(void *unused)
 		return;
 	}
 
-	if (fm_pb_remaining == 0)
+	if (fm_pb_pend == 0 && fm_pb_remaining > 0)
 	{
+		u32 to_read = fm_pb_remaining;
+		if (to_read > fm_pb_chunk_frames * fm_pb_frame_size)
+			to_read = fm_pb_chunk_frames * fm_pb_frame_size;
+
+		UINT got;
+		if (f_read(fm_pb_fp, fm_pb_raw, to_read, &got) != FR_OK || got == 0)
+		{
+			fm_pb_ok = false;
+			_fm_pb_cleanup();
+			_fm_msg("#FFDD00 Playback stalled (read).#");
+			return;
+		}
+
+		u32 frames = got / fm_pb_frame_size;
+		if (frames == 0)
+		{
+			fm_pb_ok = false;
+			_fm_pb_cleanup();
+			_fm_msg("#FFDD00 Playback stalled (read).#");
+			return;
+		}
+
+		for (u32 i = 0; i < frames; i++)
+		{
+			s16 l = 0, r = 0;
+			u8 *p = fm_pb_raw + i * fm_pb_frame_size;
+			if (fm_pb_bits == 16)
+			{
+				l = *(s16 *)p;
+				if (fm_pb_channels == 1) r = l;
+				else r = *(s16 *)(p + 2);
+			}
+			else
+			{
+				l = ((s16)p[0] - 128) << 8;
+				if (fm_pb_channels == 1) r = l;
+				else r = ((s16)p[1] - 128) << 8;
+			}
+			int vl = (int)l * fm_pb_volume_pct / 100;
+			int vr = (int)r * fm_pb_volume_pct / 100;
+			if (vl > 32767) vl = 32767;
+			if (vl < -32768) vl = -32768;
+			if (vr > 32767) vr = 32767;
+			if (vr < -32768) vr = -32768;
+			fm_pb_pcm[i * 2] = (s16)vl;
+			fm_pb_pcm[i * 2 + 1] = (s16)vr;
+		}
+
+		u32 used = frames * fm_pb_frame_size;
+		fm_pb_remaining = (used >= fm_pb_remaining) ? 0 : fm_pb_remaining - used;
+		fm_pb_pend = frames;
+		fm_pb_off = 0;
+	}
+
+	if (fm_pb_pend)
+	{
+		if (audio_stream_ready())
+		{
+			fm_pb_stall_since = 0;
+			u32 n = audio_stream_put(fm_pb_pcm + fm_pb_off * 2, fm_pb_pend);
+			fm_pb_off += n;
+			fm_pb_pend -= n;
+		}
+		else if (!fm_pb_stall_since)
+		{
+			fm_pb_stall_since = get_tmr_us();
+		}
+		else if (get_tmr_us() - fm_pb_stall_since > 1000000u)
+		{
+			fm_pb_ok = false;
+			_fm_pb_cleanup();
+			_fm_msg("#FFDD00 Playback stalled (DMA).#");
+			return;
+		}
+	}
+
+	if (fm_pb_remaining == 0 && fm_pb_pend == 0)
+	{
+		if (++fm_pb_tail < 4)
+			return;
+
 		bool ok = fm_pb_ok;
 		_fm_pb_cleanup();
 		if (ok)
 			_fm_msg("#C7EA46 Playback done.#");
 		else
-			_fm_msg("#FFDD00 Playback stalled (FIFO).#");
-		return;
+			_fm_msg("#FFDD00 Playback stalled (DMA).#");
 	}
-
-	u32 to_read = fm_pb_remaining;
-	if (to_read > fm_pb_chunk_frames * fm_pb_frame_size)
-		to_read = fm_pb_chunk_frames * fm_pb_frame_size;
-
-	UINT got;
-	if (f_read(fm_pb_fp, fm_pb_raw, to_read, &got) != FR_OK || got == 0)
-	{
-		fm_pb_ok = false;
-		_fm_pb_cleanup();
-		_fm_msg("#FFDD00 Playback stalled (FIFO).#");
-		return;
-	}
-
-	u32 frames = got / fm_pb_frame_size;
-	if (frames == 0)
-	{
-		fm_pb_ok = false;
-		_fm_pb_cleanup();
-		_fm_msg("#FFDD00 Playback stalled (FIFO).#");
-		return;
-	}
-
-	for (u32 i = 0; i < frames; i++)
-	{
-		s16 l = 0, r = 0;
-		u8 *p = fm_pb_raw + i * fm_pb_frame_size;
-		if (fm_pb_bits == 16)
-		{
-			l = *(s16 *)p;
-			if (fm_pb_channels == 1) r = l;
-			else r = *(s16 *)(p + 2);
-		}
-		else
-		{
-			l = ((s16)p[0] - 128) << 8;
-			if (fm_pb_channels == 1) r = l;
-			else r = ((s16)p[1] - 128) << 8;
-		}
-		int vl = (int)l * fm_pb_volume_pct / 100;
-		int vr = (int)r * fm_pb_volume_pct / 100;
-		if (vl > 32767) vl = 32767;
-		if (vl < -32768) vl = -32768;
-		if (vr > 32767) vr = 32767;
-		if (vr < -32768) vr = -32768;
-		fm_pb_pcm[i * 2] = (s16)vl;
-		fm_pb_pcm[i * 2 + 1] = (s16)vr;
-	}
-
-	if (!audio_play_pcm(fm_pb_pcm, frames))
-		fm_pb_ok = false;
-
-	fm_pb_played += frames;
-	fm_pb_remaining -= frames * fm_pb_frame_size;
-
-	if (fm_player_lbl && ((fm_pb_played / fm_pb_chunk_frames) % 4u) == 0)
-		lv_task_handler();
 }
 
 static bool _fm_write_file(const char *path, const char *txt)
