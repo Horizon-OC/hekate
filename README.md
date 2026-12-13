@@ -10,6 +10,7 @@ It contains:
  - Extremely fast Nyx (Nyx now runs on CPU0 instead of BPMP)
    - CPU0@998MHz instead of BPMP@589MHz (~10x faster)
    - CL-DVFS is also initialized for proper CPU behavior inside Nyx
+   - NEON is also used
  - SDMMC overclock support for resiliant cards (SDR125/SDR142/SDR166/SDR200 custom)
    - in my testing my sd express card, SDR200 seems to be the limit
  - Audio

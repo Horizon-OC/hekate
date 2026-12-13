@@ -14,6 +14,9 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#pragma GCC optimize ("no-tree-loop-distribute-patterns")
+
+#include <arm_neon.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "cpu0_rt.h"
@@ -23,16 +26,26 @@ void *memcpy(void *dst, const void *src, size_t n)
     unsigned char *d = dst;
     const unsigned char *s = src;
 
-    if ((((uintptr_t)d | (uintptr_t)s) & 3u) == 0)
-    {
-        unsigned int *dw = (unsigned int *)d;
-        const unsigned int *sw = (const unsigned int *)s;
-        for (size_t w = n >> 2; w; w--)
-            *dw++ = *sw++;
-        d = (unsigned char *)dw;
-        s = (const unsigned char *)sw;
-        n &= 3u;
+    if (n >= 64) {
+        for (; (uintptr_t)d & 15u; n--) {
+            *d++ = *s++;
+        }
+
+        for (; n >= 64; n -= 64, d += 64, s += 64) {
+            __builtin_prefetch(s + 256);
+            uint8x16_t a = vld1q_u8(s);
+            uint8x16_t b = vld1q_u8(s + 16);
+            uint8x16_t c = vld1q_u8(s + 32);
+            uint8x16_t e = vld1q_u8(s + 48);
+            vst1q_u8(d, a);
+            vst1q_u8(d + 16, b);
+            vst1q_u8(d + 32, c);
+            vst1q_u8(d + 48, e);
+        }
     }
+
+    for (; n >= 16; n -= 16, d += 16, s += 16)
+        vst1q_u8(d, vld1q_u8(s));
 
     while (n--)
         *d++ = *s++;
@@ -63,6 +76,22 @@ void *memmove(void *dst, const void *src, size_t n)
 void *memset(void *dst, int c, size_t n)
 {
     unsigned char *d = dst;
+
+    if (n >= 64) {
+        uint8x16_t v = vdupq_n_u8((unsigned char)c);
+
+        for (; (uintptr_t)d & 15u; n--) {
+            *d++ = (unsigned char)c;
+        }
+
+        for (; n >= 64; n -= 64, d += 64) {
+            vst1q_u8(d, v);
+            vst1q_u8(d + 16, v);
+            vst1q_u8(d + 32, v);
+            vst1q_u8(d + 48, v);
+        }
+    }
+
     while (n--)
         *d++ = (unsigned char)c;
     return dst;

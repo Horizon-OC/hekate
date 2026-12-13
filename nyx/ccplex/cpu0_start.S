@@ -31,6 +31,14 @@ _start:
 
     ldr     sp, =CPU0_STACK_TOP
 
+    @ enable NEON
+    mrc     p15, 0, r0, c1, c0, 2       @ CPACR
+    orr     r0, r0, #(0xF << 20)        @ full access to cp10, cp11
+    mcr     p15, 0, r0, c1, c0, 2
+    isb
+    mov     r0, #(1 << 30)              @ FPEXC.EN
+    vmsr    fpexc, r0
+
     ldr     r0, =__bss_start
     ldr     r1, =__bss_end
     mov     r2, #0

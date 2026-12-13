@@ -111,8 +111,8 @@ endif
 CPU0_BUILDDIR := ./../build/nyx_cpu0
 CPU0_OBJS := $(addprefix $(CPU0_BUILDDIR)/, $(addsuffix .o, $(CPU0_NAMES)))
 
-CPU0_ARCH := -march=armv7-a -mtune=cortex-a57 -marm -mfloat-abi=soft
-CPU0_CFLAGS = $(CPU0_ARCH) -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic \
+CPU0_ARCH := -march=armv7-a -mtune=cortex-a57 -marm -mfpu=neon-vfpv4 -mfloat-abi=softfp
+CPU0_CFLAGS = $(CPU0_ARCH) -Ofast -ffreestanding -fno-builtin -fno-stack-protector -fno-pic \
 		-ffunction-sections -fdata-sections -std=gnu11 \
 		-Wall -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
 		$(CUSTOMDEFINES) -DNYX_CPU0_IMAGE -DBDK_HW_EXTRA_DEINIT \
