@@ -105,8 +105,9 @@
 // Nyx LvGL buffers.
 #define NYX_LV_VDB_ADR   0xF1000000
 #define  NYX_FB_SZ         0x384000 // 1280 x 720 x 4.
-#define NYX_LV_MEM_ADR   0xF1400000
-#define  NYX_LV_MEM_SZ    0x4600000 // 70MB, up to IPL_FB_ADDRESS.
+#define NYX_LV_VDB2_ADR  0xF1400000
+#define NYX_LV_MEM_ADR   0xF1800000
+#define  NYX_LV_MEM_SZ    0x4200000 // 66MB, up to IPL_FB_ADDRESS.
 
 // Framebuffer addresses. !Do not change!
 #define IPL_FB_ADDRESS   0xF5A00000

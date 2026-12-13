@@ -91,12 +91,12 @@
 
 /* Use two Virtual Display buffers (VDB) to parallelize rendering and flushing
  * The flushing should use DMA to write the frame buffer in the background */
-#define LV_VDB_DOUBLE       0
+#define LV_VDB_DOUBLE       1
 
 /* Place VDB2 to a specific address (e.g. in external RAM)
  * 0: allocate automatically into RAM
  * LV_VDB_ADR_INV: to replace it later with `lv_vdb_set_adr()`*/
-#define LV_VDB2_ADR         0
+#define LV_VDB2_ADR         NYX_LV_VDB2_ADR
 
 /* Using true double buffering in `disp_drv.disp_flush` you will always get the image of the whole screen.
  * Your only task is to set the rendered image (`color_p` parameter) as frame buffer address or send it to your display.

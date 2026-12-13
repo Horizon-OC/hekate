@@ -527,6 +527,12 @@ void vic_set_surface(const vic_surface_t *sfc)
 	vic_wait_idle();
 }
 
+void vic_set_source(u32 src_buf) {
+	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0), src_buf >> 8);
+	_vic_write_priv(VIC_BL_CONFIG, SLOTMASK(0x1F) | PROCESS_CFG_STRUCT_TRIGGER | SUBPARTITION_MODE);
+	vic_wait_idle();
+}
+
 int vic_wait_idle_poll(void (*service)(void))
 {
 	u32 started = get_tmr_us(), count = 0;

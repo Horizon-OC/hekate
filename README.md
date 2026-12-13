@@ -18,7 +18,7 @@ It contains:
    - WAV playback supported inside the file manager
    - Background music
  - Animated wallpaper
-   - Uncompressed NXV (MAX 24-28fps) or AV1 via dav1d (use multiple cores, 1963mhz needed for 60fps)
+   - Uncompressed NXV (MAX 24-28fps) or AV1 via dav1d (use multiple cores, OC to 1581-1963mhz reccomended for 60fps)
 # hekate - Nyx
 
 ![Image of Hekate](https://user-images.githubusercontent.com/3665130/60391760-bc1e8c00-9afe-11e9-8b7a-b065873081b2.png)

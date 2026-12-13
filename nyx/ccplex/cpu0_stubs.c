@@ -22,6 +22,10 @@
 
 #include "cpu0_rt.h"
 
+void cpu0_dcache_clean(u32 start, u32 len) {
+    clean_range(start, len);
+}
+
 void bpmp_mmu_maintenance(u32 op, bool force)
 {
     (void)op;

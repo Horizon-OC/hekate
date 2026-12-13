@@ -49,6 +49,9 @@ extern lv_res_t launch_payload(lv_obj_t *list);
 extern bpmp_freq_t bpmp_fid_current;
 static void gui_tv_service(void);
 static bool gui_tv_console_dark(void);
+static bool gui_tv_active(void);
+static void _disp_fb_sync(void);
+void cpu0_dcache_clean(u32 start, u32 len);
 static void gui_tv_auto_configure(void);
 void gui_tv_shutdown(void);
 void gui_tv_resume_detection(void);
@@ -229,6 +232,7 @@ static void _save_fb_to_bmp()
 
 	// Invalidate data.
 	bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
+	_disp_fb_sync();
 
 	const u32 file_size = NYX_FB_SZ + 0x36;
 	u8 *bitmap = malloc(file_size);
@@ -336,6 +340,19 @@ exit:
 static bool display_frame_dirty;
 static bool display_frame_ready;
 
+static u32 fb_direct;
+static u32 fb_next    = NYX_FB2_ADDRESS; // To be shown.
+static u32 fb_vic_src = NYX_FB2_ADDRESS;
+
+static void _disp_fb_sync(void)
+{
+	if (!fb_direct)
+		return;
+
+	memcpy((void *)NYX_FB2_ADDRESS, (void *)fb_direct, NYX_FB_SZ);
+	fb_direct = 0;
+}
+
 static void _disp_fb_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const lv_color_t *color_p)
 {
 	/* A refresh can contain many small rectangles. Wait once before updating
@@ -345,8 +362,21 @@ static void _disp_fb_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const
 	if (!display_frame_dirty && disp_init_done && !gui_tv_console_dark())
 		vic_wait_idle_poll(gui_bt_pair_poll);
 
-	// Draw to intermediate non-rotated framebuffer.
-	gfx_set_rect_pitch((u32 *)NYX_FB2_ADDRESS, (u32 *)color_p, 1280, x1, y1, x2, y2);
+	bool full = !x1 && !y1 && x2 == 1279 && y2 == 719;
+
+	if (full && disp_init_done && !gui_tv_active()) {
+		cpu0_dcache_clean((u32)color_p, NYX_FB_SZ);
+		fb_direct = fb_next = (u32)color_p;
+	} else {
+		if (full)
+			fb_direct = 0;
+		else
+			_disp_fb_sync();
+
+		// Draw to intermediate non-rotated framebuffer.
+		gfx_set_rect_pitch((u32 *)NYX_FB2_ADDRESS, (u32 *)color_p, 1280, x1, y1, x2, y2);
+		fb_next = NYX_FB2_ADDRESS;
+	}
 	display_frame_dirty = true;
 	if ((x2 - x1 + 1) > 600)
 		display_frame_ready = true;
@@ -366,8 +396,14 @@ static void _disp_fb_present(uint32_t elapsed, uint32_t pixels)
 	// Publish the shared source before either display engine consumes it.
 	if (disp_init_done)
 	{
-		if (!gui_tv_console_dark())
+		if (!gui_tv_console_dark()) {
+			if (fb_next != fb_vic_src) {
+				vic_wait_idle_poll(gui_bt_pair_poll);
+				vic_set_source(fb_next);
+				fb_vic_src = fb_next;
+			}
 			vic_compose_poll(gui_bt_pair_poll);
+		}
 		_fps_frames++;
 	}
 	else if (display_frame_ready)
@@ -3016,10 +3052,15 @@ static void _begin(void)
     }
 
     tv.rails_saved = true;
+    _disp_fb_sync();
     tv.fb = (u32 *)NYX_FB2_ADDRESS;
     dpout_lane_test(false, false);
     dock_start(&tv.dock);
     tv.running = true;
+}
+
+static bool gui_tv_active(void) {
+    return tv.running || tv.mirrored;
 }
 
 static void gui_tv_service(void)
