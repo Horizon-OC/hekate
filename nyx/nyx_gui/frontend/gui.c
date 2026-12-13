@@ -1633,12 +1633,12 @@ static void _update_fps(void *params)
 
 static void _update_clocks(void *params)
 {
-	u32 bpmp_khz = clock_get_dev_freq(CLK_PTO_SCLK);
-	u32 emc_khz  = clock_get_dev_freq(CLK_PTO_EMC);
+	u32 cpu_khz = clock_get_dev_freq(CLK_PTO_CCLK_G_DIV2) * 2;
+	u32 emc_khz = clock_get_dev_freq(CLK_PTO_EMC);
 
 	char label[48];
-	s_printf(label, "BPMP: %d.%d MHz\nRAM:  %d.%d MHz",
-		bpmp_khz / 1000, (bpmp_khz % 1000) / 100,
+	s_printf(label, "CPU:  %d.%d MHz\nRAM:  %d.%d MHz",
+		cpu_khz / 1000, (cpu_khz % 1000) / 100,
 		emc_khz / 1000, (emc_khz % 1000) / 100);
 	lv_label_set_text(status_bar.clocks, label);
 	lv_obj_realign(status_bar.clocks);
@@ -2514,7 +2514,7 @@ static void _create_status_bar(lv_theme_t * th)
 
 	lv_obj_t *lbl_clocks = lv_label_create(status_bar_bg, NULL);
 	lv_obj_set_style(lbl_clocks, &hint_small_style_white);
-	lv_label_set_text(lbl_clocks, " BPMP: ----.- MHz\nRAM:  ----.- MHz");
+	lv_label_set_text(lbl_clocks, " CPU:  ----.- MHz\nRAM:  ----.- MHz");
 	lv_obj_align(lbl_clocks, lbl_left, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 6, 0);
 	status_bar.clocks = lbl_clocks;
 
