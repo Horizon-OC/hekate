@@ -1031,10 +1031,6 @@ static void _link_down(void)
 static void _event(u8 code, const u8 *packet, u32 n)
 {
     char buf[96];
-    /* All but the steady ones: packets done, and the search's results
-     * (each device found is logged once already). */
-    if ((code != 0x13 || s_handle != 0xFFFF) &&
-        code != 0x02 && code != 0x22 && code != 0x2F)
     switch (code) {
     case 0x0E: /* Command Complete: ncmd, opcode, status, return */
         if (n < 3)
@@ -1184,7 +1180,6 @@ static void _event(u8 code, const u8 *packet, u32 n)
         if (s_state == BT_SECURING) {
             s_printf(buf, "disconnected while pairing, reason %02X", reason);
         }
-        if (s_state != BT_IDLE && reason != 0x16)
         s_state = BT_IDLE;
         s_cur = -1;
         break;
@@ -1378,9 +1373,6 @@ bool gui_bt_open(void)
     _addr_str(a, s_local);
     s_printf(buf, "radio up, address %s, %d ACL buffers", a, s_acl_credits);
 
-    if (s_local[0] == s_local[1] && s_local[1] == s_local[2] &&
-        s_local[2] == s_local[3] && s_local[3] == s_local[4] &&
-        s_local[4] == s_local[5])
     s_state = BT_IDLE;
     return true;
 }
