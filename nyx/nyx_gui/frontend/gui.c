@@ -585,16 +585,16 @@ console:
 		if (jc_pad->lstick_x <= jc_drv_ctx.cx_max && jc_pad->lstick_x >= jc_drv_ctx.cx_min)
 			jc_drv_ctx.pos_x += 0;
 		else if (jc_pad->lstick_x > jc_drv_ctx.cx_max)
-			jc_drv_ctx.pos_x += ((jc_pad->lstick_x - jc_drv_ctx.cx_max) / 30);
+			jc_drv_ctx.pos_x += ((jc_pad->lstick_x - jc_drv_ctx.cx_max) / 60);
 		else
-			jc_drv_ctx.pos_x -= ((jc_drv_ctx.cx_min - jc_pad->lstick_x) / 30);
+			jc_drv_ctx.pos_x -= ((jc_drv_ctx.cx_min - jc_pad->lstick_x) / 60);
 
 		// Left stick Y.
 		if (jc_pad->lstick_y <= jc_drv_ctx.cy_max && jc_pad->lstick_y >= jc_drv_ctx.cy_min)
 			jc_drv_ctx.pos_y += 0;
 		else if (jc_pad->lstick_y > jc_drv_ctx.cy_max)
 		{
-			s16 val = (jc_pad->lstick_y - jc_drv_ctx.cy_max) / 30;
+			s16 val = (jc_pad->lstick_y - jc_drv_ctx.cy_max) / 60;
 			// Hoag has inverted Y axis.
 			if (jc_pad->sio_mode)
 				val *= -1;
@@ -602,7 +602,7 @@ console:
 		}
 		else
 		{
-			s16 val = (jc_drv_ctx.cy_min - jc_pad->lstick_y) / 30;
+			s16 val = (jc_drv_ctx.cy_min - jc_pad->lstick_y) / 60;
 			// Hoag has inverted Y axis.
 			if (jc_pad->sio_mode)
 				val *= -1;
@@ -615,16 +615,16 @@ console:
 		if (jc_pad->rstick_x <= jc_drv_ctx.cx_max && jc_pad->rstick_x >= jc_drv_ctx.cx_min)
 			jc_drv_ctx.pos_x += 0;
 		else if (jc_pad->rstick_x > jc_drv_ctx.cx_max)
-			jc_drv_ctx.pos_x += ((jc_pad->rstick_x - jc_drv_ctx.cx_max) / 30);
+			jc_drv_ctx.pos_x += ((jc_pad->rstick_x - jc_drv_ctx.cx_max) / 60);
 		else
-			jc_drv_ctx.pos_x -= ((jc_drv_ctx.cx_min - jc_pad->rstick_x) / 30);
+			jc_drv_ctx.pos_x -= ((jc_drv_ctx.cx_min - jc_pad->rstick_x) / 60);
 
 		// Right stick Y.
 		if (jc_pad->rstick_y <= jc_drv_ctx.cy_max && jc_pad->rstick_y >= jc_drv_ctx.cy_min)
 			jc_drv_ctx.pos_y += 0;
 		else if (jc_pad->rstick_y > jc_drv_ctx.cy_max)
 		{
-			s16 val = (jc_pad->rstick_y - jc_drv_ctx.cy_max) / 30;
+			s16 val = (jc_pad->rstick_y - jc_drv_ctx.cy_max) / 60;
 			// Hoag has inverted Y axis.
 			if (jc_pad->sio_mode)
 				val *= -1;
@@ -632,7 +632,7 @@ console:
 		}
 		else
 		{
-			s16 val = (jc_drv_ctx.cy_min - jc_pad->rstick_y) / 30;
+			s16 val = (jc_drv_ctx.cy_min - jc_pad->rstick_y) / 60;
 			// Hoag has inverted Y axis.
 			if (jc_pad->sio_mode)
 				val *= -1;

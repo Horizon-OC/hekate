@@ -474,6 +474,9 @@ __attribute__((weak)) void hw_display_external_end(void) {}
 
 void hw_deinit_devices()
 {
+	// First, while the codec's supplies are all still up.
+	audio_deinit();
+
 	bq24193_set_input_current_limit(500);
 	bq24193_set_fast_charge_current_limit(1024);
 	vic_end();
@@ -482,7 +485,6 @@ void hw_deinit_devices()
 	touch_power_off();
 	jc_deinit();
 	regulator_5v_disable(REGULATOR_5V_ALL);
-	audio_deinit();
 }
 #endif
 

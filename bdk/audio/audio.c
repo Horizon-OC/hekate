@@ -623,10 +623,63 @@ void audio_init(void)
     _audio_initialized = true;
 }
 
+static void _codec_fade_out(void) {
+    u32 volume = _codec_r(0x19) & 0xFF;
+
+    while (volume) {
+        volume = volume > 16u ? volume - 16u : 0u;
+        _codec_w(0x19, (u16)((volume << 8) | volume));
+        msleep(2);
+    }
+}
+
+static void _codec_power_down(void) {
+    _codec_rmw(0x90, (u16)~0x0777u, 0x0646);    /* DEPOP_M3 */
+    _codec_pr_w(0x37, 0xFC00);
+    _codec_rmw(0x8E, 0xFFFF, 0x0004);           /* DEPOP_M1 */
+    _codec_rmw(0x8E, 0xFFFF, 0x0020);
+    _codec_rmw(0x8E, 0xFFFF, 0x0320);
+    msleep(35);
+    _codec_rmw(0x8E, (u16)~0x8300u, 0x0000);
+    _codec_w(0x91, 0x0C00);
+
+    _codec_rmw(0x61, (u16)~0x0001u, 0x0000);
+    _codec_rmw(0x65, (u16)~0x3000u, 0x0000);
+    _codec_rmw(0x66, (u16)~0xC000u, 0x0000);
+    msleep(10);
+
+    _codec_rmw(0x8E, (u16)~0x0019u, 0x0040);    /* headphone amp off */
+    _codec_w(0x8F, 0x1100);
+    _codec_w(0x61, 0x0000);                     /* PWR_DIG1: DACs, I2S */
+    _codec_w(0x62, 0x0000);                     /* PWR_DIG2 */
+    _codec_w(0x65, 0x0000);                     /* PWR_MIXER */
+    _codec_w(0x66, 0x0000);                     /* PWR_VOL  */
+    msleep(10);
+    _codec_w(0x63, 0x0000);                     /* PWR_ANLG1: bias */
+    _codec_w(0x64, 0x0000);                     /* PWR_ANLG2: PLL  */
+}
+
 void audio_deinit(void)
 {
-    audio_set_digital_volume(0);
-    audio_mute_all();
+    if (!_audio_initialized)
+        return;
+
+    _codec_fade_out();
+    audio_stream_stop();
+    msleep(10);
+
+    _codec_power_down();
+    _codec_w(0x00, 0x0000); /* Software reset. */
+
+    /* Codec LDO1 off. */
+    gpio_write(GPIO_PORT_Z, GPIO_PIN_4, GPIO_LOW);
+
+    APE(I2S_RX_ENABLE(kI2sPorts[0].base)) = 0;
+    APE(I2S_ENABLE(kI2sPorts[0].base)) = 0;
+    APE(ADMAIF_GLOBAL_ENABLE) = 0;
+
+    clock_disable_extperiph1();
+
     _audio_initialized = false;
 }
 
