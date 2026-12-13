@@ -3137,13 +3137,8 @@ static bool gui_tv_active(void) {
 
 static void gui_tv_service(void)
 {
-    static u32 calls;
-    if (++calls < 128)
-        return;
-    calls = 0;
-
     u32 now = get_tmr_ms();
-    if ((u32)(now - tv.service_at) < TV_SERVICE_MS)
+    if (!tv.running && (u32)(now - tv.service_at) < TV_SERVICE_MS)
         return;
     tv.service_at = now;
 
