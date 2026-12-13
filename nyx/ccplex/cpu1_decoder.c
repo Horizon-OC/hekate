@@ -392,7 +392,7 @@ static void _decode()
 			if (!usable)
 				break;
 
-			_dmb();
+			_dsb();
 			cpu1.head++;
 			starved = 0;
 		}

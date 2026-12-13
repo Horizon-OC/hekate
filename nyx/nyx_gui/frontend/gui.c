@@ -386,7 +386,7 @@ bool gui_wallpaper_layer(const void *frame)
 
 	bool entering = !wp_layer;
 
-	cpu0_dcache_clean((u32)frame, NYX_FB_SZ);
+	__asm__ volatile("dsb sy" ::: "memory");
 	lv_vmap_set_punch(frame);
 	wp_layer = (u32)frame;
 

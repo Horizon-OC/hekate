@@ -355,10 +355,8 @@ void wallpaper_init()
 		return;
 	}
 
-	// VIC needs 256 byte aligned surfaces.
-	u32 rgb = ALIGN((u32)malloc(WP_WIDTH * WP_HEIGHT * 4 * 2 + 0x100), 0x100);
-	wp_rgb[0] = (u32 *)rgb;
-	wp_rgb[1] = (u32 *)(rgb + WP_WIDTH * WP_HEIGHT * 4);
+	wp_rgb[0] = (u32 *)WP_FRAMES_ADDR;
+	wp_rgb[1] = (u32 *)(WP_FRAMES_ADDR + WP_WIDTH * WP_HEIGHT * 4);
 	wp_back = 1;
 	_convert(_slot(0), wp_rgb[0]);
 
