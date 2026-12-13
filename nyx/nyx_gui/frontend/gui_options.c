@@ -2143,16 +2143,19 @@ static void _create_tab_options_general(lv_theme_t *th, lv_obj_t *parent)
 	lv_obj_set_top(ddlist, true);
 }
 
-static const u16 cpu_clock_opt_vals[] = { 612, 1020, 1581, 1785, 1963 };
+static const u16 cpu_clocks_erista[] = { 612, 1020, 1581, 1785 };
+static const u16 cpu_clocks_mariko[] = { 1020, 1785, 1963, 2193, 2397 };
 
 static lv_res_t _cpu_clock_action(lv_obj_t *ddlist)
 {
 	u32 idx = lv_ddlist_get_selected(ddlist);
-	if (idx >= ARRAY_SIZE(cpu_clock_opt_vals))
-		idx = 1;
+	const u16 *vals = h_cfg.t210b01 ? cpu_clocks_mariko : cpu_clocks_erista;
+	u32 count = h_cfg.t210b01 ? ARRAY_SIZE(cpu_clocks_mariko) : ARRAY_SIZE(cpu_clocks_erista);
+	if (idx >= count)
+		idx = h_cfg.t210b01 ? 0 : 1; // 1020 MHz.
 
 	// Apply before saving, so a clock that hangs right away is not kept.
-	n_cfg.cpu_clock = cpu_clock_opt_vals[idx];
+	n_cfg.cpu_clock = vals[idx];
 	cpu0_dfll_set_mhz(n_cfg.cpu_clock);
 	create_nyx_config_entry(false);
 
@@ -2262,23 +2265,25 @@ static void _create_tab_options_advanced(lv_theme_t *th, lv_obj_t *parent)
 
 	lv_obj_t *ddlist_cpu = lv_ddlist_create(h2, NULL);
 	lv_ddlist_set_draw_arrow(ddlist_cpu, true);
-	// Widen the box to prevent clipping. 1963 MHz is Mariko only.
+	// Widen the box to prevent clipping.
 	lv_ddlist_set_options(ddlist_cpu, h_cfg.t210b01 ?
-		"612 MHz   \n"
 		"1020 MHz (Default)   \n"
-		"1581 MHz   \n"
 		"1785 MHz   \n"
-		"1963 MHz   " :
+		"1963 MHz   \n"
+		"2193 MHz   \n"
+		"2397 MHz   " :
 		"612 MHz   \n"
 		"1020 MHz (Default)   \n"
 		"1581 MHz   \n"
 		"1785 MHz   ");
 
 	// Select the clock
-	u32 cpu_sel = 1;
-	for (u32 i = 0; i < ARRAY_SIZE(cpu_clock_opt_vals); i++)
+	const u16 *cpu_vals = h_cfg.t210b01 ? cpu_clocks_mariko : cpu_clocks_erista;
+	u32 cpu_count = h_cfg.t210b01 ? ARRAY_SIZE(cpu_clocks_mariko) : ARRAY_SIZE(cpu_clocks_erista);
+	u32 cpu_sel = h_cfg.t210b01 ? 0 : 1; // 1020 MHz.
+	for (u32 i = 0; i < cpu_count; i++)
 	{
-		if (cpu_clock_opt_vals[i] == n_cfg.cpu_clock)
+		if (cpu_vals[i] == n_cfg.cpu_clock)
 		{
 			cpu_sel = i;
 			break;

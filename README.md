@@ -18,7 +18,7 @@ It contains:
    - WAV playback supported inside the file manager
    - Background music
  - Animated wallpaper
-   - Uncompressed NXV or AV1 via dav1d
+   - Uncompressed NXV (MAX 24-28fps) or AV1 via dav1d (use multiple cores, 1963mhz needed for 60fps)
 # hekate - Nyx
 
 ![Image of Hekate](https://user-images.githubusercontent.com/3665130/60391760-bc1e8c00-9afe-11e9-8b7a-b065873081b2.png)
@@ -266,6 +266,11 @@ Open source and free packages used:
 
 ### Animated wallpaper
 
-Convert a video with `python tools/make_wallpaper.py input.mp4 wallpaper.nxv` (needs ffmpeg)
-and copy it to `bootloader/res/wallpaper.nxv`. It is used instead of `background.bmp`.
+Convert a video with `tools/make_wallpaper.py` (needs ffmpeg) and copy the result to
+`bootloader/res/`. It is used instead of `background.bmp`; `.nxv` wins if both are there.
 The partition managers are disabled while it is in use.
+
+| Command | Notes |
+| --- | --- |
+| `python tools/make_wallpaper.py in.mp4 wallpaper.ivf --fps 30` | AV1: small, decoded on a second CPU core. |
+| `python tools/make_wallpaper.py in.mp4 wallpaper.nxv` | Raw: lightest to show, but large and limited by SD speed. |

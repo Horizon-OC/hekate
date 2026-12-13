@@ -23,6 +23,7 @@
 #include "../nyx_gui/gfx/gfx.h"
 
 #define CPU0_START_MS 3000u
+#define CPU0_STOP_MS  5000u
 
 extern const u8 cpu0_blob_start[];
 extern const u8 cpu0_blob_end[];
@@ -108,6 +109,7 @@ void cpu0_host_run()
 
 	u32 start = get_tmr_ms();
 	u32 trained = start;
+	u32 stopping = 0;
 
 	while (true)
 	{
@@ -121,6 +123,11 @@ void cpu0_host_run()
 			_handle_request(mb->req, mb->req_arg);
 
 		u32 now = get_tmr_ms();
+		if (mb->stopping && !stopping)
+			stopping = now;
+		if (stopping && now - stopping > CPU0_STOP_MS)
+			_fail("Failed to shut down");
+
 		if (!mb->magic && now - start > CPU0_START_MS)
 			_fail("CPU0 did not start!");
 

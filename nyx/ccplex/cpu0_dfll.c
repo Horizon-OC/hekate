@@ -110,7 +110,8 @@ typedef struct {
 	u32 settle_us;
 	bool cap_at_request;
 
-	u32 tune0, tune1, tune1_high;
+	u32 tune0, tune1;
+	u32 tune0_high, tune1_high;
 	u32 calib_max_khz;
 } chip_t;
 
@@ -168,6 +169,10 @@ static const cvb_t cvb_mariko[] = {
 	{ 1785000, 1527196, -36015, 27 }, 
 	{ 1887000, 1609246, -37515, 27 }, 
 	{ 1963500, 1675751, -38635, 27 },
+	{ 2091000, 1716501, -39395, 27 },
+	{ 2193000, 1775132, -40505, 27 },
+	{ 2295000, 1866287, -42005, 27 },
+	{ 2397000, 1961107, -43506, 27 },
 };
 
 static chip_t chip;
@@ -264,6 +269,7 @@ static bool _select_chip(void) {
 		chip.cap_at_request = true;
 		chip.tune0          = 0xFFEAD0FF;
 		chip.tune1          = speedo >= 2119 ? 0x25501D0 : 0x20091D9;
+		chip.tune0_high     = 0; /* No high range. */
 		chip.tune1_high     = 0;
 		chip.calib_max_khz  = 0;
 	}
@@ -288,7 +294,8 @@ static bool _select_chip(void) {
 		chip.cap_at_request = false;
 		chip.tune0          = 0xFFCF;
 		chip.tune1          = 0x12207FF;
-		chip.tune1_high     = 0x3FFF7FF;
+		chip.tune0_high     = 0xFFDF;
+		chip.tune1_high     = 0x27707FF;
 		chip.calib_max_khz  = 3238500;
 	}
 
@@ -518,6 +525,7 @@ static bool _enter_high_tune(void) {
 		if (_rail_uv() >= chip.high_uv) {
 			usleep(chip.settle_us);
 
+			DFLL(DFLL_TUNE0) = chip.tune0_high;
 			DFLL(DFLL_TUNE1) = chip.tune1_high;
 			_flush();
 			return true;
@@ -607,12 +615,13 @@ unsigned int cpu0_dfll_cpu_mv(void) {
 }
 
 void cpu0_dfll_set_mhz(unsigned int mhz) {
-	u32 khz = mhz * 1000;
+	bool erista = hw_get_chip_id() == GP_HIDREV_MAJOR_T210;
+	bool valid = erista ? (mhz == 612 || mhz == 1581 || mhz == 1785) :
+						  (mhz == 1785 || mhz == 1963 || mhz == 2193 || mhz == 2397);
+	u32 khz = valid ? mhz * 1000 : 1020000;
 
-	if (mhz == 1963 && hw_get_chip_id() != GP_HIDREV_MAJOR_T210)
+	if (valid && mhz == 1963)
 		khz = 1963500;
-	else if (mhz != 612 && mhz != 1020 && mhz != 1581 && mhz != 1785)
-		khz = 1020000;
 
 	if (khz == target_khz && dfll_active)
 		return;
@@ -626,6 +635,7 @@ void cpu0_dfll_disable(void) {
 	if (!dfll_active)
 		return;
 
+	DFLL(DFLL_TUNE0) = chip.tune0;
 	DFLL(DFLL_TUNE1) = chip.tune1;
 	_flush();
 

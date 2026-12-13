@@ -22,7 +22,14 @@
 #include "gui.h"
 #include "gui_wallpaper.h"
 #include <libs/fatfs/ff.h>
+#include "cpu1.h"
 
+/*
+ * Two formats, both made by tools/make_wallpaper.py:
+ *  .nxv: raw NV12 frames streamed from the card. Cheap to show, but big.
+ *  .ivf: AV1, decoded on CPU1. Small, and held in memory.
+ */
+#define WP_AV1_PATH  "bootloader/res/wallpaper.ivf"
 #define WP_PATH      "bootloader/res/wallpaper.nxv"
 #define WP_MAGIC     0x5057584E // "NXWP".
 #define WP_WIDTH     1280
@@ -49,6 +56,7 @@ static lv_task_t *anim_task = NULL;
 static FIL  wp_fp;
 static bool wp_open = false;
 static bool wp_active = false;
+static bool wp_av1 = false;
 static bool unmount_when_done = false;
 static u32 *wp_rgb = NULL;
 
@@ -213,6 +221,96 @@ static void _wallpaper_anim(void *params)
 	lv_obj_invalidate(lv_scr_act());
 }
 
+static void _show(const u8 *data)
+{
+	wp_dsc.header.always_zero = 0;
+	wp_dsc.header.w  = WP_WIDTH;
+	wp_dsc.header.h  = WP_HEIGHT;
+	wp_dsc.header.cf = LV_IMG_CF_TRUE_COLOR;
+	wp_dsc.data_size = WP_WIDTH * WP_HEIGHT * 4;
+	wp_dsc.data      = data;
+	hekate_bg = &wp_dsc;
+	wp_active = true;
+}
+
+static void _av1_anim(void *params)
+{
+	u32 now = get_tmr_ms();
+	u32 head = cpu1_decoder_frames();
+	u32 next = play_base + (u64)(now - start_ms) * fps / 1000;
+
+	if (next >= head) {
+		next = head - 1;
+		play_base = next;
+		start_ms = now;
+	}
+
+	if (next == play)
+		return;
+	play = next;
+
+	wp_dsc.data = cpu1_decoder_frame(play);
+	cpu1_decoder_release(play);
+
+	if (!_wallpaper_hidden())
+		lv_obj_invalidate(lv_scr_act());
+}
+
+static u32 _ivf_fps(const u8 *hdr)
+{
+	if (memcmp(hdr, "DKIF", 4) || memcmp(hdr + 8, "AV01", 4))
+		return 0;
+	if ((hdr[12] | hdr[13] << 8) != WP_WIDTH || (hdr[14] | hdr[15] << 8) != WP_HEIGHT)
+		return 0;
+
+	u32 rate  = hdr[16] | hdr[17] << 8 | hdr[18] << 16 | (u32)hdr[19] << 24;
+	u32 scale = hdr[20] | hdr[21] << 8 | hdr[22] << 16 | (u32)hdr[23] << 24;
+	if (!scale)
+		return 0;
+
+	u32 value = (rate + scale / 2) / scale;
+	return value <= 60 ? value : 0;
+}
+
+static void _av1_init()
+{
+	bool mounted = sd_get_card_mounted();
+	if (sd_mount())
+		return;
+
+	u8 *file = (u8 *)WP_FILE_ADDR;
+	u32 size = 0;
+	UINT done = 0;
+	bool ok = false;
+
+	if (f_open(&wp_fp, WP_AV1_PATH, FA_READ) == FR_OK) {
+		size = f_size(&wp_fp);
+		ok = size > 32 && size <= WP_FILE_SZ && f_read(&wp_fp, file, size, &done) == FR_OK && done == size;
+		f_close(&wp_fp);
+	}
+
+	if (!mounted)
+		sd_unmount();
+
+	if (!ok || !(fps = _ivf_fps(file)) || !cpu1_decoder_start(file, size))
+		return;
+
+	u32 deadline = get_tmr_ms() + 2000;
+	while (!cpu1_decoder_frames()) {
+		if (cpu1_decoder_failed() || (s32)(deadline - get_tmr_ms()) <= 0) {
+			cpu1_decoder_stop();
+			return;
+		}
+	}
+
+	wp_av1 = true;
+	play = play_base = 0;
+	_show(cpu1_decoder_frame(0));
+
+	start_ms = get_tmr_ms();
+	anim_task = lv_task_create(_av1_anim, 5, LV_TASK_PRIO_MID, NULL);
+}
+
 void wallpaper_init()
 {
 	bool mounted = sd_get_card_mounted();
@@ -229,6 +327,7 @@ void wallpaper_init()
 		(u64)WP_HDR_SZ + (u64)(hdr.frame_count - 1) * WP_STRIDE + WP_NV12_SZ > f_size(&wp_fp))
 	{
 		_load_end();
+		_av1_init();
 		return;
 	}
 
@@ -247,14 +346,7 @@ void wallpaper_init()
 	wp_rgb = malloc(WP_WIDTH * WP_HEIGHT * 4);
 	_convert(_slot(0));
 
-	wp_dsc.header.always_zero = 0;
-	wp_dsc.header.w  = WP_WIDTH;
-	wp_dsc.header.h  = WP_HEIGHT;
-	wp_dsc.header.cf = LV_IMG_CF_TRUE_COLOR; // Opaque: drawn with plain copies.
-	wp_dsc.data_size = WP_WIDTH * WP_HEIGHT * 4;
-	wp_dsc.data      = (u8 *)wp_rgb;
-	hekate_bg = &wp_dsc;
-	wp_active = true;
+	_show((u8 *)wp_rgb);
 
 	if (frame_count == 1)
 	{
@@ -274,7 +366,8 @@ bool wallpaper_active()
 
 void wallpaper_reload()
 {
-	if (!anim_task)
+	// The AV1 wallpaper's memory is not shared with the BIS cache.
+	if (wp_av1 || !anim_task)
 		return;
 
 	loaded = play = play_base = 0;

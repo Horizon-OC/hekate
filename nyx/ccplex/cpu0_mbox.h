@@ -41,6 +41,7 @@ typedef struct {
     volatile unsigned int fault_pc;
     volatile unsigned int req;          /* CPU0_REQ_*, CPU0 stops after it     */
     volatile unsigned int req_arg;
+    volatile unsigned int stopping;     /* set once shutdown has begun         */
 } cpu0_mbox_t;
 
 #endif /* CPU0_MBOX_H */

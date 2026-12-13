@@ -2899,28 +2899,11 @@ void nyx_load_and_run()
 	gui_tv_auto_configure();
 
 	// Gui loop.
-	if (h_cfg.t210b01)
+	while (true)
 	{
-		// Minerva not supported on T210B01 yet. Slight power saving via spinlock.
-		while (true)
-		{
-			lv_task_handler();
-			gui_tv_service();
-			usleep(400);
-		}
-	}
-	else
-	{
-		// Alternate DRAM frequencies. Total stall < 1ms. Saves 300+ mW.
-		while (true)
-		{
-			minerva_change_freq(FREQ_1600);  // Takes 295 us.
-			lv_task_handler();
-			gui_tv_service();
-
-			minerva_change_freq(FREQ_800);   // Takes 80 us.
-			usleep(125); // Min 20us.
-		}
+		lv_task_handler();
+		gui_tv_service();
+		usleep(h_cfg.t210b01 ? 400 : 125);
 	}
 }
 

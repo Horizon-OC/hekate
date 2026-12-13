@@ -61,7 +61,7 @@ CPU0_NAMES += diskio ff ffunicode ffsystem elfload elfreloc_arm blz bt gui_bt_pa
 		lv_theme lv_theme_hekate
 
 # CPU0's own parts (ccplex/).
-CPU0_NAMES += cpu0_start cpu0_main cpu0_libc cpu0_stubs cpu0_dfll
+CPU0_NAMES += cpu0_start cpu0_main cpu0_libc cpu0_stubs cpu0_dfll cpu1_decoder
 
 OBJS := $(addsuffix .o, $(OBJS))
 OBJS := $(addprefix $(BUILDDIR)/, $(OBJS))
@@ -116,10 +116,39 @@ CPU0_CFLAGS = $(CPU0_ARCH) -Ofast -ffreestanding -fno-builtin -fno-stack-protect
 		-ffunction-sections -fdata-sections -std=gnu11 \
 		-Wall -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
 		$(CUSTOMDEFINES) -DNYX_CPU0_IMAGE -DBDK_HW_EXTRA_DEINIT \
-		$(BDKINC) -I../bdk/libs -I../bdk/libs/lvgl -Iccplex
+		$(BDKINC) -I../bdk/libs -I../bdk/libs/lvgl -Iccplex -I$(DAV1D_DIR)/include
 CPU0_LDFLAGS = $(CPU0_ARCH) -nostdlib -T ccplex/cpu0.ld -Wl,--gc-sections
 
 TRACK_CPU0 = $(CPU0_BUILDDIR)/.cflags
+
+DAV1D_DIR      := ../thirdparty/dav1d
+DAV1D_BUILDDIR := $(CPU0_BUILDDIR)/dav1d
+DAV1D_C    := cdf cpu ctx data decode dequant_tables getbits intra_edge itx_1d lf_mask lib log mem \
+		msac obu pal picture qm ref refmvs scan tables thread_task warpmv wedge arm/cpu
+DAV1D_TMPL := cdef_apply_tmpl cdef_tmpl fg_apply_tmpl filmgrain_tmpl ipred_prepare_tmpl ipred_tmpl \
+		itx_tmpl lf_apply_tmpl loopfilter_tmpl looprestoration_tmpl lr_apply_tmpl mc_tmpl recon_tmpl
+DAV1D_ASM  := itx looprestoration_common msac refmvs cdef filmgrain ipred loopfilter looprestoration mc
+DAV1D_OBJS := $(addprefix $(DAV1D_BUILDDIR)/, $(addsuffix .c.o, $(DAV1D_C) $(DAV1D_TMPL)) \
+		$(addprefix arm/32/, $(addsuffix .S.o, $(DAV1D_ASM))))
+
+# Allocations are renamed to CPU1's own pool: the Nyx heap is not thread safe.
+DAV1D_CFLAGS = $(CPU0_ARCH) -O3 -std=gnu11 -DNDEBUG -fomit-frame-pointer -fno-stack-protector -fno-pic \
+		-ffunction-sections -fdata-sections -w \
+		-Dmalloc=nyxdec_malloc -Dfree=nyxdec_free -Drealloc=nyxdec_realloc \
+		-Dcalloc=nyxdec_calloc -Dmemalign=nyxdec_memalign \
+		-I$(DAV1D_DIR)/baremetal -I$(DAV1D_DIR) -I$(DAV1D_DIR)/include -I$(DAV1D_DIR)/src
+
+$(addprefix $(DAV1D_BUILDDIR)/, $(addsuffix .c.o, $(DAV1D_TMPL))): DAV1D_EXTRA := -DBITDEPTH=8
+
+$(DAV1D_BUILDDIR)/%.c.o: $(DAV1D_DIR)/src/%.c $(TRACK_CPU0)
+	@mkdir -p $(dir $@)
+	@$(NYXECHO) Building $@
+	@$(CC) $(DAV1D_CFLAGS) $(DAV1D_EXTRA) -MMD -MP -c $< -o $@
+
+$(DAV1D_BUILDDIR)/%.S.o: $(DAV1D_DIR)/src/%.S $(TRACK_CPU0)
+	@mkdir -p $(dir $@)
+	@$(NYXECHO) Building $@
+	@$(CC) $(DAV1D_CFLAGS) -MMD -MP -c $< -o $@
 
 $(CPU0_BUILDDIR):
 	@mkdir -p "$(CPU0_BUILDDIR)"
@@ -135,8 +164,8 @@ $(CPU0_BUILDDIR)/%.o: %.S $(TRACK_CPU0) | $(CPU0_BUILDDIR)
 	@$(NYXECHO) Building $@
 	@$(CC) $(CPU0_CFLAGS) -MMD -MP -c $< -o $@
 
-$(CPU0_BUILDDIR)/cpu0.elf: $(CPU0_OBJS)
-	@$(CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) -lgcc -o $@
+$(CPU0_BUILDDIR)/cpu0.elf: $(CPU0_OBJS) $(DAV1D_OBJS)
+	@$(CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) $(DAV1D_OBJS) -lgcc -o $@
 
 $(CPU0_BUILDDIR)/cpu0.bin: $(CPU0_BUILDDIR)/cpu0.elf
 	@$(OBJCOPY) -S -O binary $< $@
@@ -144,7 +173,7 @@ $(CPU0_BUILDDIR)/cpu0.bin: $(CPU0_BUILDDIR)/cpu0.elf
 
 $(BUILDDIR)/cpu0_blob.o: $(CPU0_BUILDDIR)/cpu0.bin
 
--include $(CPU0_OBJS:.o=.d)
+-include $(CPU0_OBJS:.o=.d) $(DAV1D_OBJS:.o=.d)
 
 .PHONY: all clean
 
