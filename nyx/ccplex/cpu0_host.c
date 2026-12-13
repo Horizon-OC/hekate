@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include <bdk.h>
+#include <mem/mariko_mtc.h>
 
 #include "cpu0_host.h"
 #include "../nyx_gui/config.h"
@@ -83,6 +84,7 @@ static void _handle_request(u32 req, u32 arg)
 
 	if (req == CPU0_REQ_CHAINLOAD)
 	{
+		RestoreMemoryClockRateMariko();
 		hw_deinit(false);
 
 		void (*payload_ptr)() = (void *)arg;
@@ -131,9 +133,9 @@ void cpu0_host_run()
 		if (!mb->magic && now - start > CPU0_START_MS)
 			_fail("CPU0 did not start!");
 
-		if (now - trained >= EMC_PERIODIC_TRAIN_MS)
-		{
+		if (now - trained >= EMC_PERIODIC_TRAIN_MS) {
 			minerva_periodic_training();
+			MarikoPeriodicTraining();
 			trained = now;
 		}
 

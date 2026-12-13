@@ -16,5 +16,8 @@
 
 #pragma once
 
+#define MARIKO_DRAM_OC_KHZ 1866000
+
 void MarikoTrainMemory(bool *out_did_training);
+void MarikoPeriodicTraining(void);
 void RestoreMemoryClockRateMariko();

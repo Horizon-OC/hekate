@@ -32,7 +32,7 @@ TRACK_LDFLAGS = $(BUILDDIR)/.ldflags
 # BPMP objects.
 OBJS =  start exception_handlers nyx heap gfx config cpu0_host cpu0_blob
 OBJS += bpmp ccplex clock di i2c irq timer gpio pinmux pmc uart fuse \
-		mc minerva mariko_mtc mtc_uncompress sdmmc sdmmc_driver emmc sd max7762x max77620-rtc hw_init \
+		mc minerva mariko_mtc mariko_mtc_oc mtc_uncompress sdmmc sdmmc_driver emmc sd max7762x max77620-rtc hw_init \
 		btn ini util dirlist ianos elfload elfreloc_arm diskio ff ffunicode ffsystem
 
 # CPU0 objects: all of Nyx.

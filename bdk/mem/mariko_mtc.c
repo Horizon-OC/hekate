@@ -20,6 +20,8 @@
 #include <soc/t210.h>
 #include <gfx_utils.h>
 
+#include "mariko_mtc.h"
+#include "mariko_mtc_oc.h"
 #include "mtc_timing_table_mariko.h"
 #include "mtc_uncompress.h"
 #include "reg.h"
@@ -34,7 +36,11 @@ static const uintptr_t EMC1   = EMC1_BASE;
 static bool g_next_pll           = false;
 static bool g_did_first_training = false;
 static bool g_fsp_for_next_freq  = false;
-u8 mtc_tables_buffer[0x26C0];
+static EmcDvfsTimingTable *g_oc_tables = NULL; // Set while DRAM runs overclocked.
+/* Timing in use once trained, so periodic training can reuse its state. */
+static EmcDvfsTimingTable *g_periodic_timing = NULL;
+/* Cast to EmcDvfsTimingTable *, so it must carry the struct's alignment. */
+u8 mtc_tables_buffer[0x26C0] __attribute__((aligned(8)));
 
 extern char __end__;
 char __end__ __attribute__((weak)) = 0;
@@ -404,12 +410,12 @@ static uint32_t ApplyPeriodicCompensationTrimmer(EmcDvfsTimingTable *timing, uin
                 const uint32_t sum = (tree_delta_taps[i] <= timing->tree_margin) ? 0 : tree_delta_taps[i];
                 for (int j = 0; j < 18; ++j) {
                     const uint32_t v = (g_periodic_timmer_compensation_intermediates[18 * i + j] += sum);
-                    if (v < (adj[2 * i + (j < 9 ? 1 : 0)] << 6)) {
-                        adj[2 * i + (j < 9 ? 1 : 0)] = v >> 6;
+                    if (v < (adj[2 * i + (j >= 9 ? 1 : 0)] << 6)) {
+                        adj[2 * i + (j >= 9 ? 1 : 0)] = v >> 6;
                     }
                 }
                 for (int j = 0; j < 18; ++j) {
-                    g_periodic_timmer_compensation_intermediates[18 * i + j] -= (adj[2 * i + (j < 9 ? 1 : 0)] << 6);
+                    g_periodic_timmer_compensation_intermediates[18 * i + j] -= (adj[2 * i + (j >= 9 ? 1 : 0)] << 6);
                 }
             }
         }
@@ -455,12 +461,12 @@ static uint32_t ApplyPeriodicCompensationTrimmer(EmcDvfsTimingTable *timing, uin
                 const uint32_t sum = (tree_delta_taps[i] <= timing->tree_margin) ? 0 : tree_delta_taps[i];
                 for (int j = 0; j < 18; ++j) {
                     const uint32_t v = (g_periodic_timmer_compensation_intermediates[72 + 18 * i + j] += sum);
-                    if (v < (adj[8 + 2 * i + (j < 9 ? 1 : 0)] << 6)) {
-                        adj[8 + 2 * i + (j < 9 ? 1 : 0)] = v >> 6;
+                    if (v < (adj[8 + 2 * i + (j >= 9 ? 1 : 0)] << 6)) {
+                        adj[8 + 2 * i + (j >= 9 ? 1 : 0)] = v >> 6;
                     }
                 }
                 for (int j = 0; j < 18; ++j) {
-                    g_periodic_timmer_compensation_intermediates[72 + 18 * i + j] -= (adj[8 + 2 * i + (j < 9 ? 1 : 0)] << 6);
+                    g_periodic_timmer_compensation_intermediates[72 + 18 * i + j] -= (adj[8 + 2 * i + (j >= 9 ? 1 : 0)] << 6);
                 }
             }
         }
@@ -2516,29 +2522,96 @@ void MarikoTrainMemory(bool *out_did_training) {
     //     return;
     // }
 
+#if MARIKO_DRAM_OC_KHZ
+    MarikoScaleTimingTable(dst_timing, MARIKO_DRAM_OC_KHZ);
+    g_oc_tables = timing;
+#endif
+
     Dvfs(dst_timing, src_timing, true);
     msleep(100);
     Dvfs(dst_timing, src_timing, false);
 
+    g_periodic_timing = dst_timing;
+
     *out_did_training = true;
 }
 
+#define PERIODIC_TRIM_BYTE(_RANK_, _BYTE_) \
+    EMC_BASE + EMC_PMACRO_OB_DDLL_SHORT_DQ_RANK ## _RANK_ ## _BYTE ## _BYTE_ ## _0, \
+    EMC_BASE + EMC_PMACRO_OB_DDLL_SHORT_DQ_RANK ## _RANK_ ## _BYTE ## _BYTE_ ## _1, \
+    EMC_BASE + EMC_PMACRO_OB_DDLL_SHORT_DQ_RANK ## _RANK_ ## _BYTE ## _BYTE_ ## _2
+#define PERIODIC_TRIM_RANK(_RANK_) \
+    PERIODIC_TRIM_BYTE(_RANK_, 0), PERIODIC_TRIM_BYTE(_RANK_, 1), PERIODIC_TRIM_BYTE(_RANK_, 2), PERIODIC_TRIM_BYTE(_RANK_, 3), \
+    PERIODIC_TRIM_BYTE(_RANK_, 4), PERIODIC_TRIM_BYTE(_RANK_, 5), PERIODIC_TRIM_BYTE(_RANK_, 6), PERIODIC_TRIM_BYTE(_RANK_, 7)
+
+static const uint32_t PeriodicTrimRegisters[] = {
+    EMC0_BASE + EMC_DATA_BRLSHFT_0,
+    EMC1_BASE + EMC_DATA_BRLSHFT_0,
+    PERIODIC_TRIM_RANK(0),
+    EMC0_BASE + EMC_DATA_BRLSHFT_1,
+    EMC1_BASE + EMC_DATA_BRLSHFT_1,
+    PERIODIC_TRIM_RANK(1),
+};
+
+#undef PERIODIC_TRIM_RANK
+#undef PERIODIC_TRIM_BYTE
+
+void MarikoPeriodicTraining(void) {
+    EmcDvfsTimingTable *timing = g_periodic_timing;
+    if (timing == NULL || !timing->periodic_training) {
+        return;
+    }
+
+    const uint32_t dram_dev_num = (RegRead(MC + MC_EMEM_ADR_CFG) & 1) + 1;
+    const uint32_t fbio_cfg7    = RegRead(EMC + EMC_FBIO_CFG7);
+    const bool     ch0_enable   = RegGetField(fbio_cfg7, EMC_REG_BITS_MASK(FBIO_CFG7_CH0_ENABLE)) == EMC_FBIO_CFG7_CH0_ENABLE_ENABLE;
+    const bool     ch1_enable   = RegGetField(fbio_cfg7, EMC_REG_BITS_MASK(FBIO_CFG7_CH1_ENABLE)) == EMC_FBIO_CFG7_CH1_ENABLE_ENABLE;
+
+    RegRead(EMC + EMC_DBG);
+    const uint32_t cfg        = RegRead(EMC + EMC_CFG);
+    const uint32_t dig_dll    = RegRead(EMC + EMC_CFG_DIG_DLL);
+    const uint32_t cfg_update = RegRead(EMC + EMC_CFG_UPDATE);
+
+    RegWrite(EMC + EMC_CFG_DIG_DLL, dig_dll & ~1u);
+    RegWrite(EMC + EMC_CFG_UPDATE,  (cfg_update & 0xFFFFF9FF) | 0x400);
+    RegWrite(EMC + EMC_CFG,         cfg & 0x0FFFFFFF);
+    TimingUpdate(fbio_cfg7);
+
+    int timeout = WaitForUpdate(EMC_EMC_STATUS, (uint32_t)(dram_dev_num == TWO_RANK ? 0x30 : 0x10), false, fbio_cfg7);
+    timeout |= WaitForUpdate(EMC_EMC_STATUS, 0x300, false, fbio_cfg7);
+    timeout |= WaitForUpdate(EMC_CFG_DIG_DLL, 1, false, fbio_cfg7);
+
+    if (!timeout) {
+        const uint32_t adel = PeriodicCompensationHandler(PERIODIC_TRAINING_SEQUENCE, dram_dev_num, timing, timing);
+
+        if (((adel * 128 * (timing->rate_khz / 1000)) / 1000000) > timing->tree_margin) {
+            uint32_t count = sizeof(PeriodicTrimRegisters) / sizeof(PeriodicTrimRegisters[0]);
+            if (dram_dev_num != TWO_RANK) {
+                count /= 2;
+            }
+
+            for (uint32_t i = 0; i < count; ++i) {
+                const uint32_t addr = PeriodicTrimRegisters[i];
+                const uint32_t base = addr & ~0xFFFu;
+                if ((!ch0_enable && base == EMC0) || (!ch1_enable && base == EMC1)) continue;
+
+                RegWrite(addr, ApplyPeriodicCompensationTrimmer(timing, addr));
+            }
+        }
+    }
+
+    RegWrite(EMC + EMC_CFG,         cfg);
+    RegWrite(EMC + EMC_CFG_DIG_DLL, dig_dll);
+    TimingUpdate(fbio_cfg7);
+    RegWrite(EMC + EMC_CFG_UPDATE,  cfg_update);
+}
+
 void RestoreMemoryClockRateMariko() {
-    int index = GetMemoryTrainingTableIndex();
+    g_periodic_timing = NULL;
 
-    if (index == MemoryTrainingTableIndex_Invalid) {
-        EPRINTF("Invalid mtc index");
+    if (!g_oc_tables)
         return;
-    }
 
-    EmcDvfsTimingTable *timing_tables = GetEmcDvfsTimingTables(index, mtc_tables_buffer);
-    EmcDvfsTimingTable *src_timing    = timing_tables + 0;
-    EmcDvfsTimingTable *dst_timing    = timing_tables + 1;
-
-    if (src_timing->rate_khz != 204000 || dst_timing->rate_khz != 1600000) {
-        EPRINTF("Emc table seems corrupt");
-        return;
-    }
-
-    Dvfs(src_timing, dst_timing, false);
+    Dvfs(g_oc_tables + 0, g_oc_tables + 1, false);
+    g_oc_tables = NULL;
 }
