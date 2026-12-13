@@ -13,12 +13,14 @@ It contains:
    - NEON is also used
  - SDMMC overclock support for resiliant cards (SDR125/SDR142/SDR166/SDR200 custom)
    - in my testing my sd express card, SDR200 seems to be the limit
+   - Some others have reported SDR250 and DDR250 working, but those are not implemented yet
  - Audio
    - Properly configure ALC5639 audio ic, with ADMA driver
    - WAV playback supported inside the file manager
    - Background music
  - Animated wallpaper
    - Uncompressed NXV (MAX 24-28fps) or AV1 via dav1d (use multiple cores, OC to 1581-1963mhz reccomended for 60fps)
+
 # hekate - Nyx
 
 ![Image of Hekate](https://user-images.githubusercontent.com/3665130/60391760-bc1e8c00-9afe-11e9-8b7a-b065873081b2.png)

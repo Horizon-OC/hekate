@@ -51,6 +51,7 @@ static void gui_tv_service(void);
 static bool gui_tv_console_dark(void);
 static bool gui_tv_active(void);
 static void _disp_fb_sync(void);
+static void _disp_layer_off(void);
 void cpu0_dcache_clean(u32 start, u32 len);
 static void gui_tv_auto_configure(void);
 void gui_tv_shutdown(void);
@@ -232,6 +233,7 @@ static void _save_fb_to_bmp()
 
 	// Invalidate data.
 	bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
+	_disp_layer_off();
 	_disp_fb_sync();
 
 	const u32 file_size = NYX_FB_SZ + 0x36;
@@ -343,6 +345,58 @@ static bool display_frame_ready;
 static u32 fb_direct;
 static u32 fb_next    = NYX_FB2_ADDRESS; // To be shown.
 static u32 fb_vic_src = NYX_FB2_ADDRESS;
+static u32 wp_layer;
+static u32 wp_vic_src;
+
+static void _disp_compose(void)
+{
+	if (fb_next != fb_vic_src || wp_layer != wp_vic_src) {
+		vic_wait_idle_poll(gui_bt_pair_poll);
+		vic_set_sources(fb_next, wp_layer);
+		fb_vic_src = fb_next;
+		wp_vic_src = wp_layer;
+	}
+	vic_compose_poll(gui_bt_pair_poll);
+	_fps_frames++;
+}
+
+static void _disp_layer_off(void)
+{
+	if (!wp_layer)
+		return;
+
+	wp_layer = 0;
+	lv_vmap_set_punch(NULL);
+	lv_obj_invalidate(lv_scr_act());
+	lv_refr_now();
+}
+
+void gui_wallpaper_sync(void)
+{
+	if (disp_init_done)
+		vic_wait_idle();
+}
+
+bool gui_wallpaper_layer(const void *frame)
+{
+	if (!disp_init_done || gui_tv_active() || gui_tv_console_dark()) {
+		_disp_layer_off();
+		return false;
+	}
+
+	bool entering = !wp_layer;
+
+	cpu0_dcache_clean((u32)frame, NYX_FB_SZ);
+	lv_vmap_set_punch(frame);
+	wp_layer = (u32)frame;
+
+	if (entering)
+		lv_obj_invalidate(lv_scr_act());
+	else
+		_disp_compose();
+
+	return true;
+}
 
 static void _disp_fb_sync(void)
 {
@@ -396,15 +450,10 @@ static void _disp_fb_present(uint32_t elapsed, uint32_t pixels)
 	// Publish the shared source before either display engine consumes it.
 	if (disp_init_done)
 	{
-		if (!gui_tv_console_dark()) {
-			if (fb_next != fb_vic_src) {
-				vic_wait_idle_poll(gui_bt_pair_poll);
-				vic_set_source(fb_next);
-				fb_vic_src = fb_next;
-			}
-			vic_compose_poll(gui_bt_pair_poll);
-		}
-		_fps_frames++;
+		if (!gui_tv_console_dark())
+			_disp_compose();
+		else
+			_fps_frames++;
 	}
 	else if (display_frame_ready)
 	{
@@ -3052,6 +3101,7 @@ static void _begin(void)
     }
 
     tv.rails_saved = true;
+    _disp_layer_off();
     _disp_fb_sync();
     tv.fb = (u32 *)NYX_FB2_ADDRESS;
     dpout_lane_test(false, false);

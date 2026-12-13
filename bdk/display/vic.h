@@ -59,7 +59,7 @@ typedef struct _vic_surface_t
 } vic_surface_t;
 
 void vic_set_surface(const vic_surface_t *sfc);
-void vic_set_source(u32 src_buf);
+void vic_set_sources(u32 ui_buf, u32 bg_buf);
 int  vic_wait_idle();
 int  vic_compose();
 int  vic_wait_idle_poll(void (*service)(void));

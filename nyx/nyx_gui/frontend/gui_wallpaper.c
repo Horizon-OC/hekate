@@ -58,7 +58,8 @@ static bool wp_open = false;
 static bool wp_active = false;
 static bool wp_av1 = false;
 static bool unmount_when_done = false;
-static u32 *wp_rgb = NULL;
+static u32 *wp_rgb[2];
+static u32 wp_back;
 
 static u32 frame_count;
 static u32 slot_count;
@@ -78,7 +79,7 @@ static bool _resident()
 	return frame_count <= slot_count && loaded >= frame_count;
 }
 
-static void _convert(const u8 *nv12)
+static void _convert(const u8 *nv12, u32 *out)
 {
 	const u8 *uv_plane = nv12 + WP_WIDTH * WP_HEIGHT;
 
@@ -86,7 +87,7 @@ static void _convert(const u8 *nv12)
 	{
 		const u8 *y_src = nv12 + row * WP_WIDTH;
 		const u8 *uv_src = uv_plane + (row / 2) * WP_WIDTH;
-		u8 *dst = (u8 *)(wp_rgb + row * WP_WIDTH);
+		u8 *dst = (u8 *)(out + row * WP_WIDTH);
 
 		for (u32 x = 0; x < WP_WIDTH; x += 16, dst += 64)
 		{
@@ -217,8 +218,14 @@ static void _wallpaper_anim(void *params)
 	if (_wallpaper_hidden())
 		return;
 
-	_convert(_slot(play));
-	lv_obj_invalidate(lv_scr_act());
+	u32 *frame = wp_rgb[wp_back];
+	wp_back ^= 1;
+
+	_convert(_slot(play), frame);
+	wp_dsc.data = (u8 *)frame;
+
+	if (!gui_wallpaper_layer(frame))
+		lv_obj_invalidate(lv_scr_act());
 }
 
 static void _show(const u8 *data)
@@ -245,15 +252,20 @@ static void _av1_anim(void *params)
 		start_ms = now;
 	}
 
-	if (next == play)
+	if (next == play) {
+		gui_wallpaper_sync();
+		cpu1_decoder_release(play);
 		return;
+	}
+	u32 prev = play;
 	play = next;
 
 	wp_dsc.data = cpu1_decoder_frame(play);
-	cpu1_decoder_release(play);
 
-	if (!_wallpaper_hidden())
+	if (!gui_wallpaper_layer(wp_dsc.data) && !_wallpaper_hidden())
 		lv_obj_invalidate(lv_scr_act());
+
+	cpu1_decoder_release(prev);
 }
 
 static u32 _ivf_fps(const u8 *hdr)
@@ -343,10 +355,14 @@ void wallpaper_init()
 		return;
 	}
 
-	wp_rgb = malloc(WP_WIDTH * WP_HEIGHT * 4);
-	_convert(_slot(0));
+	// VIC needs 256 byte aligned surfaces.
+	u32 rgb = ALIGN((u32)malloc(WP_WIDTH * WP_HEIGHT * 4 * 2 + 0x100), 0x100);
+	wp_rgb[0] = (u32 *)rgb;
+	wp_rgb[1] = (u32 *)(rgb + WP_WIDTH * WP_HEIGHT * 4);
+	wp_back = 1;
+	_convert(_slot(0), wp_rgb[0]);
 
-	_show((u8 *)wp_rgb);
+	_show((u8 *)wp_rgb[0]);
 
 	if (frame_count == 1)
 	{

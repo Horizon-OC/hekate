@@ -61,6 +61,8 @@ static inline lv_color_t color_mix_2_alpha(lv_color_t bg_color, lv_opa_t bg_opa,
 static void (*draw_service_cb)(void);
 static bool draw_service_busy;
 void lv_draw_set_service_cb(void (*callback)(void)){draw_service_cb=callback;}
+static const uint8_t * punch_map;
+void lv_vmap_set_punch(const void * map_p){punch_map=map_p;}
 static void draw_service(void)
 {
     if(!draw_service_cb||draw_service_busy)return;
@@ -424,6 +426,17 @@ void lv_vmap(const lv_area_t * cords_p, const lv_area_t * mask_p,
     /*If there are common part of the three area then draw to the vdb*/
     if(union_ok == false)  return;
 
+    if(punch_map && map_p == punch_map && opa == LV_OPA_COVER) {
+        lv_coord_t punch_vdb_w = lv_area_get_width(&vdb_p->area);
+        lv_coord_t punch_w = lv_area_get_width(&masked_a);
+        lv_color_t * punch_p = vdb_p->buf + (uint32_t)punch_vdb_w * (masked_a.y1 - vdb_p->area.y1) + (masked_a.x1 - vdb_p->area.x1);
+        for(lv_coord_t punch_y = masked_a.y1; punch_y <= masked_a.y2; punch_y++, punch_p += punch_vdb_w) {
+            if(!(punch_y & 7)) draw_service();
+            memset(punch_p, 0, punch_w * sizeof(lv_color_t));
+        }
+        return;
+    }
+
     /*The pixel size in byte is different if an alpha byte is added too*/
     uint8_t px_size_byte = alpha_byte ? LV_IMG_PX_SIZE_ALPHA_BYTE : sizeof(lv_color_t);
 
@@ -514,6 +527,9 @@ void lv_vmap(const lv_area_t * cords_p, const lv_area_t * mask_p,
                     else if(px_opa != LV_OPA_COVER) opa_result = (uint32_t)((uint32_t)px_opa * opa_result) >> 8;
                 } else {
                     px_color = *((lv_color_t *)px_color_p);
+#if LV_COLOR_SCREEN_TRANSP
+                    px_color.alpha = 0xFF;
+#endif
                 }
 
                 /*Handle chroma key*/
@@ -532,7 +548,13 @@ void lv_vmap(const lv_area_t * cords_p, const lv_area_t * mask_p,
                     /*Normal native VDB write*/
                     else {
                         if(opa_result == LV_OPA_COVER) vdb_buf_tmp[col].full = recolored_px.full;
-                        else vdb_buf_tmp[col] = lv_color_mix(recolored_px, vdb_buf_tmp[col], opa_result);
+                        else {
+#if LV_COLOR_SCREEN_TRANSP == 0
+                            vdb_buf_tmp[col] = lv_color_mix(recolored_px, vdb_buf_tmp[col], opa_result);
+#else
+                            vdb_buf_tmp[col] = color_mix_2_alpha(vdb_buf_tmp[col], vdb_buf_tmp[col].alpha, recolored_px, opa_result);
+#endif
+                        }
                     }
                 } else {
                     /*Handle custom VDB write is present*/
@@ -572,12 +594,22 @@ void lv_vmap(const lv_area_t * cords_p, const lv_area_t * mask_p,
  */
 static void sw_mem_blend(lv_color_t * dest, const lv_color_t * src, uint32_t length, lv_opa_t opa)
 {
+    uint32_t col;
     if(opa == LV_OPA_COVER) {
+#if LV_COLOR_SCREEN_TRANSP
+        if(punch_map) {
+            for(col = 0; col < length; col++) dest[col].full = src[col].full | 0xFF000000;
+            return;
+        }
+#endif
         memcpy(dest, src, length * sizeof(lv_color_t));
     } else {
-        uint32_t col;
         for(col = 0; col < length; col++) {
+#if LV_COLOR_SCREEN_TRANSP == 0
             dest[col] = lv_color_mix(src[col], dest[col], opa);
+#else
+            dest[col] = color_mix_2_alpha(dest[col], dest[col].alpha, src[col], opa);
+#endif
         }
     }
 }
@@ -633,6 +665,9 @@ static void sw_color_fill(lv_area_t * mem_area, lv_color_t * mem, const lv_area_
 #if LV_COLOR_SCREEN_TRANSP == 0
             lv_color_t bg_tmp = LV_COLOR_BLACK;
             lv_color_t opa_tmp = lv_color_mix(color, bg_tmp, opa);
+#else
+            lv_color_t bg_last = LV_COLOR_BLACK;
+            lv_color_t mix_last = LV_COLOR_BLACK;
 #endif
             for(row = fill_area->y1; row <= fill_area->y2; row++) {
                 if(!(row & 7)) draw_service();
@@ -647,7 +682,12 @@ static void sw_color_fill(lv_area_t * mem_area, lv_color_t * mem, const lv_area_
                     mem[col] = opa_tmp;
 
 #else
-                    mem[col] = color_mix_2_alpha(mem[col], mem[col].alpha, color, opa);
+                    /*Same colour and opacity throughout: only recompute when the background changes*/
+                    if((row == fill_area->y1 && col == fill_area->x1) || mem[col].full != bg_last.full) {
+                        bg_last = mem[col];
+                        mix_last = color_mix_2_alpha(bg_last, bg_last.alpha, color, opa);
+                    }
+                    mem[col] = mix_last;
 #endif
                 }
                 mem += mem_width;
@@ -688,7 +728,12 @@ static inline lv_color_t color_mix_2_alpha(lv_color_t bg_color, lv_opa_t bg_opa,
         static lv_opa_t bg_opa_save = 0;
         static lv_color_t c = {{0}};
 
-        if(fg_opa != fg_opa_save || bg_opa != bg_opa_save) {
+        static uint32_t fg_save = 0;
+        static uint32_t bg_save = 0;
+
+        if(fg_opa != fg_opa_save || bg_opa != bg_opa_save || fg_color.full != fg_save || bg_color.full != bg_save) {
+            fg_save = fg_color.full;
+            bg_save = bg_color.full;
             fg_opa_save = fg_opa;
             bg_opa_save = bg_opa;
             /*Info: https://en.wikipedia.org/wiki/Alpha_compositing#Analytical_derivation_of_the_over_operator*/

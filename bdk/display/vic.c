@@ -391,6 +391,43 @@ int vic_wait_idle()
 	return 0;
 }
 
+static bool vic_layered;
+static u32 vic_dst_buf;
+
+#define BLEND_ALPHA_K1(n)        ((u64)(n) << 0)
+#define BLEND_SRC_FACT_C(n)      ((u64)(n) << 32)
+#define BLEND_DST_FACT_C(n)      ((u64)(n) << 36)
+#define BLEND_SRC_FACT_A(n)      ((u64)(n) << 40)
+#define BLEND_DST_FACT_A(n)      ((u64)(n) << 44)
+#define  SRC_FACT_C_K1_TIMES_SRC      3
+#define  DST_FACT_C_NEG_K1_TIMES_SRC  4
+#define  SRC_FACT_A_K1                0
+#define  DST_FACT_A_NEG_K1_TIMES_SRC  1
+
+static void _vic_parse_config()
+{
+	// Set parameters base and size. Causes a parse by surface cache.
+	_vic_write_priv(VIC_SC_PRAMBASE, (u32)&vic_cfg >> 8);
+	_vic_write_priv(VIC_SC_PRAMSIZE, (sizeof(vic_config_t) + 63) >> 6);
+
+	// Wait for surface cache to get ready.
+	vic_wait_idle();
+}
+
+static void _vic_load_config(u32 slot_map)
+{
+	// Flush data.
+	bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+
+	_vic_parse_config();
+
+	// Set slot mapping.
+	_vic_write_priv(VIC_FC_SLOT_MAP, slot_map);
+
+	// Only slots that are mapped while parsing get read, so parse again.
+	_vic_parse_config();
+}
+
 void vic_set_surface(const vic_surface_t *sfc)
 {
 	u32 flip_x  = 0;
@@ -501,18 +538,11 @@ void vic_set_surface(const vic_surface_t *sfc)
 	vic_cfg.slots[0].slot_sfc_cfg.SlotLumaWidth     = width  - 1;
 	vic_cfg.slots[0].slot_sfc_cfg.SlotLumaHeight    = height - 1;
 
-	// Flush data.
-	bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+	vic_layered  = false;
+	vic_dst_buf  = dst_buf;
+	vic_cfg.slots[1].slot_cfg.SlotEnable = 0;
 
-	// Set parameters base and size. Causes a parse by surface cache.
-	_vic_write_priv(VIC_SC_PRAMBASE, (u32)&vic_cfg >> 8);
-	_vic_write_priv(VIC_SC_PRAMSIZE, sizeof(vic_config_t) >> 6);
-
-	// Wait for surface cache to get ready.
-	vic_wait_idle();
-
-	// Set slot mapping.
-	_vic_write_priv(VIC_FC_SLOT_MAP, 0xFFFFFFF0);
+	_vic_load_config(0xFFFFFFF0);
 
 	// Set input surface buffer.
 	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0), src_buf >> 8);
@@ -527,8 +557,46 @@ void vic_set_surface(const vic_surface_t *sfc)
 	vic_wait_idle();
 }
 
-void vic_set_source(u32 src_buf) {
-	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0), src_buf >> 8);
+void vic_set_sources(u32 ui_buf, u32 bg_buf)
+{
+	bool layered = bg_buf != 0;
+
+	if (layered != vic_layered)
+	{
+		if (layered)
+		{
+			const u64 blend = BLEND_ALPHA_K1(ALPHA_1_0) |
+							  BLEND_SRC_FACT_C(SRC_FACT_C_K1_TIMES_SRC) |
+							  BLEND_DST_FACT_C(DST_FACT_C_NEG_K1_TIMES_SRC) |
+							  BLEND_SRC_FACT_A(SRC_FACT_A_K1) |
+							  BLEND_DST_FACT_A(DST_FACT_A_NEG_K1_TIMES_SRC);
+
+			vic_cfg.slots[1] = vic_cfg.slots[0];
+			vic_cfg.slots[0].slot_sfc_cfg.SlotPixelFormat = VIC_PIX_FORMAT_A8R8G8B8;
+			vic_cfg.slots[0].slot_cfg.ConstantAlpha       = 0;
+			memcpy(vic_cfg.slots[0].blendingSlotStruct, &blend, sizeof(blend));
+		}
+		else
+		{
+			vic_cfg.slots[0] = vic_cfg.slots[1];
+			vic_cfg.slots[1].slot_cfg.SlotEnable = 0;
+		}
+
+		vic_layered = layered;
+		// 0xFFFFFF01 puts slot 0 above slot 1.
+		_vic_load_config(layered ? 0xFFFFFF01 : 0xFFFFFFF0);
+
+		// Registers 0x14304 - 0x1433C can hang VIC if left as they power up.
+		if (layered)
+			for (u32 reg = VIC_SC_SFC0_BASE_LUMA(0) + 4; reg <= VIC_SC_SFC0_BASE_LUMA(0) + 0x3C; reg += 4)
+				_vic_write_priv(reg, ui_buf >> 8);
+
+		_vic_write_priv(VIC_BL_TARGET_BASADR, vic_dst_buf >> 8);
+	}
+
+	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0), ui_buf >> 8);
+	if (layered)
+		_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(1), bg_buf >> 8);
 	_vic_write_priv(VIC_BL_CONFIG, SLOTMASK(0x1F) | PROCESS_CFG_STRUCT_TRIGGER | SUBPARTITION_MODE);
 	vic_wait_idle();
 }

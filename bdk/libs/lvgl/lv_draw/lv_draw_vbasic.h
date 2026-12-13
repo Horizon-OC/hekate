@@ -77,6 +77,8 @@ void lv_vmap(const lv_area_t * cords_p, const lv_area_t * mask_p,
              const uint8_t * map_p, lv_opa_t opa, bool chroma_key, bool alpha_byte,
              lv_color_t recolor, lv_opa_t recolor_opa);
 
+void lv_vmap_set_punch(const void * map_p);
+
 /**********************
  *      MACROS
  **********************/
