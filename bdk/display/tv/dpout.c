@@ -549,6 +549,19 @@ int dpout_probe_sink(dpout_sink_t *s)
 #define  SPARE_SOR_CLK_SEL_MACRO  BIT(2)
 #define SOR_DP_AUDIO_HBLANK_SYMBOLS 0x63
 #define SOR_DP_AUDIO_VBLANK_SYMBOLS 0x64
+#define SOR_DP_AUDIO_CTRL           0x62
+#define DP_AUDIO_ENABLE             BIT(0)
+#define DP_AUDIO_SELECT_HW          (0x1F << 16) /* CA, SS, SF, CC, CT */
+#define DP_AUDIO_TRIGGER            BIT(31)
+#define SOR_AUDIO_CTRL              0xFC
+#define AUDIO_CTRL_AFIFO_FLUSH      BIT(12)
+#define AUDIO_CTRL_SRC_HDA          (2 << 20)
+#define AUDIO_CTRL_NULL_SAMPLE      BIT(29)
+#define SOR_AUDIO_HDA_ELD_BUFWR     0x10C
+#define SOR_AUDIO_HDA_PRESENCE      0x10D
+#define HDA_PRESENCE_PD             BIT(0)
+#define HDA_PRESENCE_ELDV           BIT(1)
+#define SOR_DP_CHANNEL_STATUS2      0x13B
 #define SOR_DP_TPG                0x6D
 #define  TPG_NONE                 0x50505050 /* channel coding, scrambler on */
 #define  TPG_TPS1                 0x41414141
@@ -1988,6 +2001,42 @@ static int _video_start(dpout_video_t *v, const dpout_sink_t *s, u32 fb, u8 max_
     _vlog(v, v->sync_via_crc ? "video stream confirmed by fresh sink CRC frames and stable lanes"
                            : "video stream synchronization confirmed");
     return 0;
+}
+
+/* Hands the HDA codec a sink (presence and ELD) and sends its samples down
+ * the link. The line symbol counts are set by the video mode already. */
+void dpout_audio_enable(void)
+{
+    /* CEA ELD: one display, 2 channel 16 bit LPCM at 32, 44.1 and 48 kHz. */
+    static const u8 eld[] = {
+        0x10, 0, 8, 0,               /* version 2, baseline length 32 bytes */
+        0x62, 0x14, 0, 0x01,         /* CEA 861D, name 2; 1 SAD, DP; front L/R */
+        0, 0, 0, 0, 0, 0, 0, 0,      /* port id */
+        0, 0, 0, 0,                  /* maker, product */
+        'T', 'V',
+        0x09, 0x07, 0x01,            /* SAD */
+    };
+
+    if (s_stage < 3)
+        return;
+
+    SOR(SOR_AUDIO_HDA_PRESENCE) = 0;
+    for (u32 i = 0; i < 96; i++)
+        SOR(SOR_AUDIO_HDA_ELD_BUFWR) = (i << 8) | (i < sizeof(eld) ? eld[i] : 0);
+    SOR(SOR_AUDIO_HDA_PRESENCE) = HDA_PRESENCE_PD | HDA_PRESENCE_ELDV;
+
+    SOR(SOR_AUDIO_CTRL) = AUDIO_CTRL_AFIFO_FLUSH | AUDIO_CTRL_SRC_HDA | AUDIO_CTRL_NULL_SAMPLE;
+    SOR(SOR_DP_CHANNEL_STATUS2) = 0; /* no override */
+    SOR(SOR_DP_AUDIO_CTRL) = DP_AUDIO_ENABLE | DP_AUDIO_SELECT_HW | DP_AUDIO_TRIGGER;
+}
+
+void dpout_audio_disable(void)
+{
+    if (s_stage < 3)
+        return;
+
+    SOR(SOR_DP_AUDIO_CTRL) = DP_AUDIO_TRIGGER;
+    SOR(SOR_AUDIO_HDA_PRESENCE) = 0;
 }
 
 void dpout_video_stop(void)

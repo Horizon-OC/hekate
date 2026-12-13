@@ -86,6 +86,8 @@ typedef struct {
 
 int  dpout_video_start(dpout_video_t *v, const dpout_sink_t *s, u32 fb);
 void dpout_video_stop(void);
+void dpout_audio_enable(void);  /* needs video running and HDA clocks */
+void dpout_audio_disable(void);
 bool dpout_video_on(void);
 void dpout_set_logger(void (*fn)(const char *));   /* the breadcrumbs */
 /* Bench tests of the lanes, from hwtest.ini (dp_pol, dp_swap): both lanes

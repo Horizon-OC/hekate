@@ -23,7 +23,7 @@ void audio_init(void);
 void audio_deinit(void);
 void audio_set_sample_rate(u32 rate);
 
-#define AUDIO_STREAM_HALF_FRAMES 535u
+#define AUDIO_STREAM_HALF_FRAMES 544u
 bool audio_stream_start(void);
 bool audio_stream_ready(void);
 u32  audio_stream_put(const s16 *samples, u32 frames);
@@ -43,6 +43,16 @@ typedef enum {
     AUDIO_OUTPUT_SPEAKERS = 0,
     AUDIO_OUTPUT_HEADPHONES = 1
 } audio_output_t;
+
+/* Another output (DisplayPort) taking over from I2S. */
+typedef struct {
+    bool (*start)(const void *buf, u32 bytes, u32 rate); /* loops buf */
+    void (*stop)(void);
+    u32  (*position)(void);                              /* bytes into buf */
+} audio_ext_t;
+
+/* NULL switches back. */
+void audio_set_external(const audio_ext_t *ext);
 
 /* Switch the audio output between speaker/headphone jack */
 void audio_switch_output(audio_output_t out);

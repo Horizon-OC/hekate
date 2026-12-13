@@ -8,7 +8,7 @@ It contains:
  - Bluetooth support
  - Seamless UX
  - Extremely fast Nyx (Nyx now runs on CPU0 instead of BPMP)
-   - CPU0@998MHz instead of BPMP@589MHz (~10x faster)
+   - CPU0@1020MHz instead of BPMP@589MHz (~10x faster)
    - CL-DVFS is also initialized for proper CPU behavior inside Nyx
    - NEON is also used
  - SDMMC overclock support for resiliant cards (SDR125/SDR142/SDR166/SDR200 custom)
@@ -18,6 +18,7 @@ It contains:
    - Properly configure ALC5639 audio ic, with ADMA driver
    - WAV playback supported inside the file manager
    - Background music
+   - Audio is also supported in the dock via HDA driver
  - Animated wallpaper
    - Uncompressed NXV (MAX 24-28fps) or AV1 via dav1d (use multiple cores, OC to 1581-1963mhz reccomended for 60fps)
 

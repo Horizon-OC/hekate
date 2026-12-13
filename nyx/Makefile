@@ -40,7 +40,7 @@ CPU0_NAMES =  nyx heap gfx config \
 		gui gui_info gui_tools gui_options gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
 		gui_tools_files gui_bgm gui_wallpaper gui_l4t_oc fe_emummc_tools fe_emmc_tools
 
-CPU0_NAMES += actmon audio clock di vic i2c timer gpio pinmux pmc se smmu tsec uart fuse kfuse \
+CPU0_NAMES += actmon audio hda clock di vic i2c timer gpio pinmux pmc se smmu tsec uart fuse kfuse \
 		mc sdram ramdisk sdmmc sdmmc_driver emmc sd nx_emmc_bis \
 		dpout usbpd bm92t36 bq24193 max17050 max7762x max77620-rtc regulator_5v \
 		touch joycon tmp451 fan \

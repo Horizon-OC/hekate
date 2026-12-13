@@ -18,6 +18,8 @@
 #include <string.h>
 
 #include <bdk.h>
+#include <audio/audio.h>
+#include <audio/hda.h>
 #include <display/tv/dpout.h>
 #include <display/tv/usbpd.h>
 #include <power/max77620.h>
@@ -3008,6 +3010,24 @@ static struct {
     bool hpd_gpio, hpd_oe, suspended, console_dark, hardware_exit;
 } tv;
 
+static const audio_ext_t tv_audio_out = { hda_play, hda_stop, hda_position };
+
+static void _tv_audio_start(void)
+{
+    if (hda_init())
+        return;
+
+    dpout_audio_enable();
+    audio_set_external(&tv_audio_out);
+}
+
+static void _tv_audio_stop(void)
+{
+    audio_set_external(NULL);
+    hda_deinit();
+    dpout_audio_disable();
+}
+
 static bool gui_tv_console_dark(void)
 {
     return tv.console_dark;
@@ -3036,6 +3056,7 @@ static void _stop(void)
 {
     tv.mirrored = false;
     gui_tv_screen_configure();
+    _tv_audio_stop();
     dpout_video_stop();
     dock_stop(&tv.dock);
     dpout_aux_end();
@@ -3174,6 +3195,7 @@ static void gui_tv_service(void)
         }
         tv.mirrored = true;
         gui_tv_screen_configure();
+        _tv_audio_start();
         gui_bt_pair_show();
         return;
     }

@@ -268,7 +268,7 @@ static const char *_bgm_load_start(const char *path)
 	bgm_bytes = 0;
 
 	if (!bgm_buf)
-		bgm_buf = malloc(BGM_BUF_SZ);
+		bgm_buf = (s16 *)ALIGN((u32)malloc(BGM_BUF_SZ + 128), 128); // HDA alignment.
 
 	strcpy(load_path, path);
 	load_wav = wav;
