@@ -24,6 +24,7 @@
 
 #include "hos.h"
 #include "../config.h"
+#include "../frontend/gui_wallpaper.h"
 
 u8 *cal0_buf = NULL;
 
@@ -692,6 +693,7 @@ int hos_dump_cal0()
 	nx_emmc_bis_init(cal0_part, false, 0);
 	nx_emmc_bis_read(0, 0x40, cal0_buf);
 	nx_emmc_bis_end();
+	wallpaper_reload(); // The BIS cache shares its memory.
 	emmc_gpt_free(&gpt);
 
 	emmc_end();

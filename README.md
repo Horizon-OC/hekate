@@ -17,6 +17,8 @@ It contains:
    - Properly configure ALC5639 audio ic, with ADMA driver
    - WAV playback supported inside the file manager
    - Background music
+ - Animated wallpaper
+   - Uncompressed NXV or AV1 via dav1d
 # hekate - Nyx
 
 ![Image of Hekate](https://user-images.githubusercontent.com/3665130/60391760-bc1e8c00-9afe-11e9-8b7a-b065873081b2.png)
@@ -261,3 +263,9 @@ Open source and free packages used:
       `--'`   ) )    .-'.'      '.'.  | (
              (/`    ( (`          ) )  '-;   [switchbrew]
 ```
+
+### Animated wallpaper
+
+Convert a video with `python tools/make_wallpaper.py input.mp4 wallpaper.nxv` (needs ffmpeg)
+and copy it to `bootloader/res/wallpaper.nxv`. It is used instead of `background.bmp`.
+The partition managers are disabled while it is in use.

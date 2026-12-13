@@ -31,6 +31,7 @@
 #include "gui_l4t_oc.h"
 #include "gui_bt_pair.h"
 #include "gui_bgm.h"
+#include "gui_wallpaper.h"
 #include "cpu0_dfll.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
 #include <libs/lvgl/lvgl.h>
@@ -2872,6 +2873,9 @@ void nyx_load_and_run()
 	// Set hekate theme based on chosen hue.
 	lv_theme_t *th = lv_theme_hekate_init(n_cfg.theme_bg, n_cfg.theme_color, NULL);
 	lv_theme_set_current(th);
+
+	// Use the animated wallpaper over the static one, if present.
+	wallpaper_init();
 
 	// Create main menu
 	_nyx_main_menu(th);

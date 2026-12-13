@@ -19,6 +19,7 @@
 #include <bdk.h>
 
 #include "gui.h"
+#include "gui_wallpaper.h"
 #include "gui_tools.h"
 #include "fe_emummc_tools.h"
 #include "gui_tools_partition_manager.h"
@@ -2970,6 +2971,25 @@ out:
 lv_res_t create_window_partition_manager(bool emmc)
 {
 	lv_obj_t *win;
+
+	if (wallpaper_active()) {
+		lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
+		lv_obj_set_style(dark_bg, &mbox_darken);
+		lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
+
+		static const char *mbox_btn_map[] = { "\251", "OK", "\251", "" };
+		lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
+		lv_mbox_set_recolor_text(mbox, true);
+		lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
+		lv_mbox_set_text(mbox, "#FFDD00 Partition Manager is disabled#\n"
+			"while an animated wallpaper is in use.\n\n"
+			"Remove bootloader/res/wallpaper.nxv\nand restart Nyx.");
+		lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
+		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+		lv_obj_set_top(mbox, true);
+
+		return LV_RES_OK;
+	}
 
 	if (!emmc)
 	{
