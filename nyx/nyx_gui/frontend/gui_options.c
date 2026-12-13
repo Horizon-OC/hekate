@@ -21,6 +21,7 @@
 #include "gui.h"
 #include "gui_info.h"
 #include "gui_bgm.h"
+#include "cpu0_dfll.h"
 #include "../config.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
 #include <libs/lvgl/lvgl.h>
@@ -2142,15 +2143,17 @@ static void _create_tab_options_general(lv_theme_t *th, lv_obj_t *parent)
 	lv_obj_set_top(ddlist, true);
 }
 
-static const u8 bpmp_clock_opt_vals[] = { 5, 4, 3, 2, 1, 6 };
+static const u16 cpu_clock_opt_vals[] = { 612, 1020, 1581, 1785, 1963 };
 
-static lv_res_t _bpmp_clock_action(lv_obj_t *ddlist)
+static lv_res_t _cpu_clock_action(lv_obj_t *ddlist)
 {
 	u32 idx = lv_ddlist_get_selected(ddlist);
-	if (idx >= sizeof(bpmp_clock_opt_vals))
-		idx = 0;
+	if (idx >= ARRAY_SIZE(cpu_clock_opt_vals))
+		idx = 1;
 
-	n_cfg.bpmp_clock = bpmp_clock_opt_vals[idx];
+	// Apply before saving, so a clock that hangs right away is not kept.
+	n_cfg.cpu_clock = cpu_clock_opt_vals[idx];
+	cpu0_dfll_set_mhz(n_cfg.cpu_clock);
 	create_nyx_config_entry(false);
 
 	return LV_RES_OK;
@@ -2230,7 +2233,7 @@ static void _create_tab_options_advanced(lv_theme_t *th, lv_obj_t *parent)
 		lv_obj_align(label_txt2, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
 	}
 
-	// Create BPMP container
+	// Create CPU container
 	lv_obj_t *h2 = lv_cont_create(parent, NULL);
 	lv_cont_set_style(h2, &h_style);
 	lv_cont_set_fit(h2, false, true);
@@ -2242,7 +2245,7 @@ static void _create_tab_options_advanced(lv_theme_t *th, lv_obj_t *parent)
 	lv_label_set_static_text(label_sep, "");
 
 	label_txt = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_txt, "BPMP");
+	lv_label_set_static_text(label_txt, "CPU");
 	lv_obj_set_style(label_txt, th->label.prim);
 	lv_obj_align(label_txt, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
 
@@ -2252,52 +2255,54 @@ static void _create_tab_options_advanced(lv_theme_t *th, lv_obj_t *parent)
 	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
 
 	// Dropdown
-	lv_obj_t *label_bpmp = lv_label_create(h2, NULL);
-	lv_label_set_static_text(label_bpmp, SYMBOL_CHIP" BPMP Clock");
-	lv_obj_set_style(label_bpmp, th->label.prim);
-	lv_obj_align(label_bpmp, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
+	lv_obj_t *label_cpu = lv_label_create(h2, NULL);
+	lv_label_set_static_text(label_cpu, SYMBOL_CHIP" CPU Clock");
+	lv_obj_set_style(label_cpu, th->label.prim);
+	lv_obj_align(label_cpu, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
 
-	lv_obj_t *ddlist_bpmp = lv_ddlist_create(h2, NULL);
-	lv_ddlist_set_draw_arrow(ddlist_bpmp, true);
-	// Widen the box to prevent clipping
-	lv_ddlist_set_options(ddlist_bpmp,
-		"408 MHz (Normal)   \n"
-		"544 MHz (High)   \n"
-		"563 MHz (High2)   \n"
-		"576 MHz (Super)   \n"
-		"589 MHz (Hyper)   \n"
-		"608 MHz (Unsafe!)   ");
+	lv_obj_t *ddlist_cpu = lv_ddlist_create(h2, NULL);
+	lv_ddlist_set_draw_arrow(ddlist_cpu, true);
+	// Widen the box to prevent clipping. 1963 MHz is Mariko only.
+	lv_ddlist_set_options(ddlist_cpu, h_cfg.t210b01 ?
+		"612 MHz   \n"
+		"1020 MHz (Default)   \n"
+		"1581 MHz   \n"
+		"1785 MHz   \n"
+		"1963 MHz   " :
+		"612 MHz   \n"
+		"1020 MHz (Default)   \n"
+		"1581 MHz   \n"
+		"1785 MHz   ");
 
 	// Select the clock
-	u32 bpmp_sel = 4;
-	for (u32 i = 0; i < sizeof(bpmp_clock_opt_vals); i++)
+	u32 cpu_sel = 1;
+	for (u32 i = 0; i < ARRAY_SIZE(cpu_clock_opt_vals); i++)
 	{
-		if (bpmp_clock_opt_vals[i] == n_cfg.bpmp_clock)
+		if (cpu_clock_opt_vals[i] == n_cfg.cpu_clock)
 		{
-			bpmp_sel = i;
+			cpu_sel = i;
 			break;
 		}
 	}
-	lv_ddlist_set_selected(ddlist_bpmp, bpmp_sel);
-	lv_obj_align(ddlist_bpmp, label_bpmp, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 4, 0);
-	lv_ddlist_set_action(ddlist_bpmp, _bpmp_clock_action);
-	lv_obj_set_top(ddlist_bpmp, true);
+	lv_ddlist_set_selected(ddlist_cpu, cpu_sel);
+	lv_obj_align(ddlist_cpu, label_cpu, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 4, 0);
+	lv_ddlist_set_action(ddlist_cpu, _cpu_clock_action);
+	lv_obj_set_top(ddlist_cpu, true);
 
 	if (hekate_bg)
 	{
-		lv_ddlist_set_style(ddlist_bpmp, LV_DDLIST_STYLE_BG, &ddlist_transp_bg);
-		lv_ddlist_set_style(ddlist_bpmp, LV_DDLIST_STYLE_BGO, &ddlist_transp_bg);
-		lv_ddlist_set_style(ddlist_bpmp, LV_DDLIST_STYLE_PR, &ddlist_transp_sel);
-		lv_ddlist_set_style(ddlist_bpmp, LV_DDLIST_STYLE_SEL, &ddlist_transp_sel);
+		lv_ddlist_set_style(ddlist_cpu, LV_DDLIST_STYLE_BG, &ddlist_transp_bg);
+		lv_ddlist_set_style(ddlist_cpu, LV_DDLIST_STYLE_BGO, &ddlist_transp_bg);
+		lv_ddlist_set_style(ddlist_cpu, LV_DDLIST_STYLE_PR, &ddlist_transp_sel);
+		lv_ddlist_set_style(ddlist_cpu, LV_DDLIST_STYLE_SEL, &ddlist_transp_sel);
 	}
 
-	lv_obj_t *label_bpmp_hint = lv_label_create(h2, NULL);
-	lv_label_set_recolor(label_bpmp_hint, true);
-	lv_label_set_static_text(label_bpmp_hint,
-		"BPMP clock applied on Nyx boot.\n"
-		"#FF8000 608 MHz may be unstable, use at your own risk.#");
-	lv_obj_set_style(label_bpmp_hint, &hint_small_style);
-	lv_obj_align(label_bpmp_hint, label_bpmp, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
+	lv_obj_t *label_cpu_hint = lv_label_create(h2, NULL);
+	lv_label_set_recolor(label_cpu_hint, true);
+	lv_label_set_static_text(label_cpu_hint,
+		"#FF8000 The default value of 1020MHz is usually sufficient#");
+	lv_obj_set_style(label_cpu_hint, &hint_small_style);
+	lv_obj_align(label_cpu_hint, label_cpu, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 2);
 
 	lv_obj_align(h2, h1, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI / 2, 0);
 

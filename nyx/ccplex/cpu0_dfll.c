@@ -29,7 +29,6 @@
 
 #include "cpu0_dfll.h"
 
-#define CPU_TARGET_KHZ   1020000
 #define CALIBRATE_MS     5000
 #define TRIP_HYSTERESIS  2
 
@@ -117,8 +116,8 @@ typedef struct {
 
 static const thermal_t thermal_erista[] = {
 	{  0, 950000, 1132000 },
-	{  0, 950000, 1227000 },
-	{ 15, 825000, 1227000 },
+	{  0, 950000, 1235000 },
+	{ 15, 825000, 1235000 },
 	{ 60, 825000, 1170000 },
 	{ 80, 825000, 1132000 },
 };
@@ -173,6 +172,7 @@ static const cvb_t cvb_mariko[] = {
 
 static chip_t chip;
 static bool dfll_active;
+static u32 target_khz = 1020000;
 static u32 speedo;
 static u32 dvco_min_khz;
 static u32 dvco_floor_khz[2]; /* 0: cold 1: warm*/
@@ -252,7 +252,7 @@ static bool _select_chip(void) {
 		chip.thermal_count  = ARRAY_SIZE(thermal_erista);
 		chip.rail_offset_uv = 606250;
 		chip.rail_step_uv   = 6250;
-		chip.max_uv         = 1225000;
+		chip.max_uv         = 1235000;
 		chip.boot_uv        = 950000;
 		chip.high_uv        = 0;
 		chip.high_margin_uv = 0;
@@ -292,11 +292,7 @@ static bool _select_chip(void) {
 		chip.calib_max_khz  = 3238500;
 	}
 
-	/* nuh uh */
-	// if (CPU_TARGET_KHZ > 1785000 || _rate_uv(CPU_TARGET_KHZ) > chip.max_uv)
-	// 	return false;
-
-	u32 ceil_uv = MAX(_rate_uv(CPU_TARGET_KHZ), chip.thermal[0].floor_uv) + 50000;
+	u32 ceil_uv = MAX(_rate_uv(target_khz), chip.thermal[0].floor_uv) + 50000;
 	ceil_uv = MIN(ceil_uv, chip.max_uv);
 
 	lut_min_code = _code(chip.thermal[chip.thermal_count - 1].floor_uv);
@@ -362,7 +358,7 @@ static void _set_mode(u32 mode) {
 }
 
 static void _request_for(u32 dvco_min_khz, u32 *freq, u32 *scale) {
-	u32 khz = CPU_TARGET_KHZ;
+	u32 khz = target_khz;
 
 	*scale = 255;
 	if (khz < dvco_min_khz) {
@@ -504,10 +500,22 @@ static u32 _estimate_dvco_min(void) {
 	return (khz + DFLL_STEP_KHZ - 1) / DFLL_STEP_KHZ * DFLL_STEP_KHZ;
 }
 
-static bool _enter_high_tune(u32 output) {
+/* What the regulator is set to. The DFLL writes Erista's DVS register. */
+static u32 _rail_uv(void) {
+	if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210) {
+		u32 reg  = dfll_active ? MAX77621_REG_VOUT_DVS : MAX77621_REG_VOUT;
+		u32 code = i2c_recv_byte(I2C_5, MAX77621_CPU_I2C_ADDR, reg) & MAX77621_DVC_DVS_VOLT_MASK;
+		return 606250 + code * 6250;
+	}
+
+	u32 addr = !(FUSE(FUSE_RESERVED_ODM28_B01) & 1) ? MAX77812_PHASE31_CPU_I2C_ADDR : MAX77812_PHASE211_CPU_I2C_ADDR;
+	return 250000 + i2c_recv_byte(I2C_5, addr, MAX77812_REG_M4_VOUT) * 5000;
+}
+
+static bool _enter_high_tune(void) {
 	for (u32 i = 0; i < 100; i++) {
-		u32 status = DFLL(DFLL_I2C_STATUS);
-		if (!(status & I2C_STATUS_PENDING) && ((status >> 1) & 0x3F) >= output) {
+		/* Ask the regulator: the DFLL's own record can be from before a restart. */
+		if (_rail_uv() >= chip.high_uv) {
 			usleep(chip.settle_us);
 
 			DFLL(DFLL_TUNE1) = chip.tune1_high;
@@ -525,7 +533,7 @@ void cpu0_dfll_enable(void) {
 		return;
 
 	thermal_idx = 0;
-	high_tune = chip.high_uv && _rate_uv(CPU_TARGET_KHZ) >= chip.high_uv;
+	high_tune = chip.high_uv && _rate_uv(target_khz) >= chip.high_uv;
 	dvco_floor_khz[0] = 0;
 	dvco_floor_khz[1] = 0;
 	dvco_min_khz = _estimate_dvco_min();
@@ -548,7 +556,7 @@ void cpu0_dfll_enable(void) {
 	_set_mode(CTRL_CLOSED_LOOP);
 	_request(dvco_min_khz);
 
-	if ((high_tune && !_enter_high_tune(_out_min())) || !_recalibrate()) {
+	if ((high_tune && !_enter_high_tune()) || !_recalibrate()) {
 		cpu0_dfll_disable();
 	}
 }
@@ -595,18 +603,23 @@ void cpu0_dfll_tick(void) {
 }
 
 unsigned int cpu0_dfll_cpu_mv(void) {
-	if (dfll_active) {
-		u32 output = (DFLL(DFLL_I2C_STATUS) >> 1) & 0x3F;
-		return (chip.rail_offset_uv + _lut_code(output) * chip.rail_step_uv) / 1000;
-	}
+	return _rail_uv() / 1000;
+}
 
-	if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210) {
-		u32 code = i2c_recv_byte(I2C_5, MAX77621_CPU_I2C_ADDR, MAX77621_REG_VOUT) & MAX77621_DVC_DVS_VOLT_MASK;
-		return (606250 + code * 6250) / 1000;
-	}
+void cpu0_dfll_set_mhz(unsigned int mhz) {
+	u32 khz = mhz * 1000;
 
-	u32 addr = !(FUSE(FUSE_RESERVED_ODM28_B01) & 1) ? MAX77812_PHASE31_CPU_I2C_ADDR : MAX77812_PHASE211_CPU_I2C_ADDR;
-	return (250000 + i2c_recv_byte(I2C_5, addr, MAX77812_REG_M4_VOUT) * 5000) / 1000;
+	if (mhz == 1963 && hw_get_chip_id() != GP_HIDREV_MAJOR_T210)
+		khz = 1963500;
+	else if (mhz != 612 && mhz != 1020 && mhz != 1581 && mhz != 1785)
+		khz = 1020000;
+
+	if (khz == target_khz && dfll_active)
+		return;
+
+	cpu0_dfll_disable();
+	target_khz = khz;
+	cpu0_dfll_enable();
 }
 
 void cpu0_dfll_disable(void) {

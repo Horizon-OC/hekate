@@ -23,6 +23,9 @@ void cpu0_dfll_tick(void);
 
 unsigned int cpu0_dfll_cpu_mv(void);
 
+/* MHz: 612, 1020, 1581, 1785 or 1963 (Mariko only). Restarts the DFLL. */
+void cpu0_dfll_set_mhz(unsigned int mhz);
+
 void cpu0_dfll_disable(void);
 
 #endif /* CPU0_DFLL_H */

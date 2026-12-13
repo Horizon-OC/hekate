@@ -2682,17 +2682,6 @@ static void _nyx_set_default_styles(lv_theme_t * th)
 	s_printf(text_color, "#%06X", (u32)(tmp_color.full & 0xFFFFFF));
 }
 
-lv_task_t *task_bpmp_clock;
-void first_time_bpmp_clock(void *param)
-{
-	// Remove task.
-	lv_task_del(task_bpmp_clock);
-
-	// Max clock seems fine. Save it.
-	n_cfg.bpmp_clock = 1;
-	create_nyx_config_entry(false);
-}
-
 static void _nyx_main_menu(lv_theme_t * th)
 {
 	static lv_style_t no_padding;
@@ -2825,9 +2814,6 @@ static void _nyx_main_menu(lv_theme_t * th)
 		lv_task_t *task_run_clock = lv_task_create(first_time_clock_edit, LV_TASK_ONESHOT, LV_TASK_PRIO_MID, NULL);
 		lv_task_once(task_run_clock);
 	}
-
-	if (!n_cfg.bpmp_clock)
-		task_bpmp_clock = lv_task_create(first_time_bpmp_clock, 10000, LV_TASK_PRIO_LOWEST, NULL);
 
 	if (n_cfg.password != 0) {
 		_create_mbox_unlock();

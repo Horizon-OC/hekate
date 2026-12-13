@@ -625,6 +625,7 @@ void audio_init(void)
 
 void audio_deinit(void)
 {
+    audio_set_digital_volume(0);
     audio_mute_all();
     _audio_initialized = false;
 }

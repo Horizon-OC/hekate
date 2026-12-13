@@ -216,7 +216,7 @@ Use `Nyx Settings` in Nyx to edit the following configuration:
 | umsemmcrw=0        | 1: eMMC/emuMMC UMS will be mounted as writable by default. |
 | jcdisable=0        | 1: Disables Joycon driver completely.                      |
 | jcforceright=0     | 1: Forces right joycon to be used as main mouse control.   |
-| bpmpclock=1        | 0: Auto, 1: 589 MHz, 2: 576 MHz, 3: 563 MHz, 4: 544 MHz, 5: 408 MHz. Use 2 to 5 if Nyx hangs or some functions like UMS/Backup Verification fail. |
+| cpuclock=1020      | CPU clock in MHz while in Nyx: 612, 1020 (default), 1581, 1785 or 1963 (Mariko only). |
 
 
 ```

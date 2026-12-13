@@ -263,8 +263,8 @@ skip_main_cfg_parse:
 					n_cfg.jc_disable     = atoi(kv->val) == 1;
 				else if (!strcmp("jcforceright", kv->key))
 					n_cfg.jc_force_right = atoi(kv->val) == 1;
-				else if (!strcmp("bpmpclock",    kv->key))
-					n_cfg.bpmp_clock     = atoi(kv->val);
+				else if (!strcmp("cpuclock",     kv->key))
+					n_cfg.cpu_clock      = atoi(kv->val);
 				else if (!strcmp("trainmode", kv->key))
 					n_cfg.train_mode = atoi(kv->val);
 				else if (!strcmp("bgmvolume",    kv->key))
@@ -405,39 +405,12 @@ void nyx_chainload(u32 addr)
 	nyx_cpu0_request(CPU0_REQ_CHAINLOAD, addr);
 }
 #else
-static void _set_saved_bpmp_clock()
-{
-	switch (n_cfg.bpmp_clock)
-	{
-	case 0:
-	case 1:
-		bpmp_clk_rate_set(BPMP_CLK_BIN0_BOOST);
-		break;
-	case 2:
-		bpmp_clk_rate_set(BPMP_CLK_BIN1_BOOST);
-		break;
-	case 3:
-		bpmp_clk_rate_set(BPMP_CLK_BIN2_BOOST);
-		break;
-	case 4:
-		bpmp_clk_rate_set(BPMP_CLK_BIN3_BOOST);
-		break;
-	case 6:
-		bpmp_clk_rate_set(BPMP_CLK_DEV_BOOST);
-		break;
-	case 5:
-	default:
-		bpmp_clk_rate_set(BPMP_CLK_NORMAL);
-		break;
-	}
-}
-
 static void _nyx_bpmp_init()
 {
 	bpmp_mmu_enable();
 	bpmp_clk_rate_get();
 
-	bpmp_clk_rate_set(BPMP_CLK_LOWEST_BOOST);
+	bpmp_clk_rate_set(BPMP_CLK_NORMAL); // 408 MHz.
 
 	set_default_configuration();
 	set_nyx_default_configuration();
@@ -468,26 +441,14 @@ static void _nyx_bpmp_init()
 		}
 	}
 
-	// Initialize nyx cfg to lower clock on first boot.
-	// In case of lower binned SoC, this can help with hangs.
-	if (mounted && !n_cfg.bpmp_clock)
-	{
-		// Set lower clock and save it.
-		n_cfg.bpmp_clock = 2;
-		create_nyx_config_entry(false);
-
-		// Start at max clock and test it.
-		n_cfg.bpmp_clock = 0;
-	}
-
-	_set_saved_bpmp_clock();
-
 	if (mounted)
 		sd_end();
 }
 #endif
 
 #ifdef NYX_CPU0_IMAGE
+#include "../ccplex/cpu0_dfll.h"
+
 void nyx_init_load_res()
 {
 	// Set bootloader's default configuration.
@@ -571,6 +532,9 @@ void nyx_cpu0_main()
 
 	// Load Nyx resources.
 	nyx_init_load_res();
+
+	// The configuration is loaded: move to the saved CPU clock.
+	cpu0_dfll_set_mhz(n_cfg.cpu_clock);
 
 	// Initialize Nyx GUI and show it.
 	nyx_load_and_run();
