@@ -24,6 +24,7 @@
 #include "gui_tools_partition_manager.h"
 #include "gui_bt_pair.h"
 #include "gui_emmc_tools.h"
+#include "gui_modchip.h"
 #include "fe_emummc_tools.h"
 #include "../config.h"
 #include "../hos/pkg1.h"
@@ -1725,31 +1726,32 @@ static void _create_tab_tools_arc_rcm_pkg12(lv_theme_t *th, lv_obj_t *parent)
 
 	char *txt_buf = (char *)malloc(SZ_4K);
 
-	lv_label_set_text(label_btn, SYMBOL_REFRESH"  AutoRCM #00FFC9   ON #");
-	lv_btn_set_action(btn3, LV_BTN_ACTION_CLICK, _create_mbox_autorcm_status);
+	if (h_cfg.rcm_patched) {
+		lv_label_set_static_text(label_btn, SYMBOL_CHIP"  Modchip");
+		lv_btn_set_action(btn3, LV_BTN_ACTION_CLICK, create_win_modchip);
+		autorcm_btn = NULL;
 
-	// Set default state for AutoRCM and lock it out if patched unit.
-	if (get_set_autorcm_status(false))
-		lv_btn_set_state(btn3, LV_BTN_STATE_TGL_REL);
-	else
-		lv_btn_set_state(btn3, LV_BTN_STATE_REL);
-	nyx_generic_onoff_toggle(btn3);
+		s_printf(txt_buf,
+			"Updates or rests a Picofly modchip. \n"
+			"#FF8000 AutoRCM is unavailable because this unit is patched.#");
+	} else {
+		lv_label_set_text(label_btn, SYMBOL_REFRESH"  AutoRCM #00FFC9   ON #");
+		lv_btn_set_action(btn3, LV_BTN_ACTION_CLICK, _create_mbox_autorcm_status);
 
-	if (h_cfg.rcm_patched)
-	{
-		lv_obj_set_click(btn3, false);
-		lv_btn_set_state(btn3, LV_BTN_STATE_INA);
+		// Set default state for AutoRCM.
+		if (get_set_autorcm_status(false))
+			lv_btn_set_state(btn3, LV_BTN_STATE_TGL_REL);
+		else
+			lv_btn_set_state(btn3, LV_BTN_STATE_REL);
+		nyx_generic_onoff_toggle(btn3);
+		autorcm_btn = btn3;
+
+		s_printf(txt_buf,
+			"Allows you to enter RCM without using #C7EA46 VOL+# & #C7EA46 HOME# (jig).\n"
+			"#FF8000 It can restore all versions of AutoRCM whenever requested.#\n"
+			"#FF3C28 This corrupts the BCT and you can't boot without a custom#\n"
+			"#FF3C28 bootloader.#");
 	}
-	autorcm_btn = btn3;
-
-	s_printf(txt_buf,
-		"Allows you to enter RCM without using #C7EA46 VOL+# & #C7EA46 HOME# (jig).\n"
-		"#FF8000 It can restore all versions of AutoRCM whenever requested.#\n"
-		"#FF3C28 This corrupts the BCT and you can't boot without a custom#\n"
-		"#FF3C28 bootloader.#");
-
-	if (h_cfg.rcm_patched)
-		strcat(txt_buf, " #FF8000 This is disabled because this unit is patched!#");
 
 	lv_obj_align(btn3, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
 

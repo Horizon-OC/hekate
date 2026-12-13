@@ -163,16 +163,13 @@ static void _create_window_backup_restore(emmcPartType_t type, const char* win_l
 	// Refresh AutoRCM button.
 	if (emmc_btn_ctxt.restore && (type == PART_BOOT) && !emmc_btn_ctxt.raw_emummc)
 	{
-		if (get_set_autorcm_status(false))
-			lv_btn_set_state(autorcm_btn, LV_BTN_STATE_TGL_REL);
-		else
-			lv_btn_set_state(autorcm_btn, LV_BTN_STATE_REL);
-		nyx_generic_onoff_toggle(autorcm_btn);
-
-		if (h_cfg.rcm_patched)
+		if (autorcm_btn)
 		{
-			lv_obj_set_click(autorcm_btn, false);
-			lv_btn_set_state(autorcm_btn, LV_BTN_STATE_INA);
+			if (get_set_autorcm_status(false))
+				lv_btn_set_state(autorcm_btn, LV_BTN_STATE_TGL_REL);
+			else
+				lv_btn_set_state(autorcm_btn, LV_BTN_STATE_REL);
+			nyx_generic_onoff_toggle(autorcm_btn);
 		}
 	}
 }
