@@ -33,10 +33,8 @@
 #define ADMAIF_CH0_TX_FIFO_CTRL  (APE_ADMAIF_BASE + 0x328)
 #define ADMAIF_CH0_TX_FIFO_WRITE (APE_ADMAIF_BASE + 0x32C)
 #define ADMAIF_TX_FIFO_CTRL_PIO  BIT(31)
-#define ADMAIF_CH0_SOFT_RST      (APE_ADMAIF_BASE + 0x304)  /* write 1, self-clears (hekate) */
-/* hekate's CIF for stereo 16-bit: PACK16_EN | EXPAND | (ch-1)<<20 | (ch-1)<<16 | 16bit<<12 | 16bit<<8, threshold 0 */
+#define ADMAIF_CH0_SOFT_RST      (APE_ADMAIF_BASE + 0x304)
 #define ADMAIF_CH0_CIF_VAL       0x40113340u
-/* hekate: (N-1)<<8 | (N/2-1)<<20 with a FIFO size N of 8 */
 #define ADMAIF_CH0_FIFO_VAL      0x00300700u
 
 #define AXBAR_I2S1_RX           (APE_AXBAR_BASE + 0x40)
@@ -48,7 +46,6 @@
 #define ADMA_GLOBAL_SOFT_RST    (APE_ADMA_BASE + 0xC04)
 #define ADMA_GLOBAL_CH_EN       (APE_ADMA_BASE + 0xC08)
 
-/* ADMA channel 0 register block (offsets as written by hekateboy FUN_00012700). */
 #define ADMA_CH0_CMD            (APE_ADMA_BASE + 0x00)  /* 1 = run, 0 = stop      */
 #define ADMA_CH0_STATUS         (APE_ADMA_BASE + 0x0C)  /* bit0 = busy            */
 #define ADMA_CH0_INT_STATUS     (APE_ADMA_BASE + 0x10)
@@ -80,8 +77,8 @@
 #define I2S1_CLK_SRC    ((0u << 29) | I2S1_MASTER_CLKEN | 0x9Eu)
 #define I2S1_BCLK_HZ    (PLLA_OUT0_HZ / 80u)
 #define I2S1_BITCNT     0x0000001Fu
-#define CODEC_SPK_VOL   0x0404u /* unmuted L/R speaker volume, as hekateboy sets it */
-#define CODEC_ADDA_CLK  0x3114u /* MCLK=1024*fs (pre_div=4), 64fs BCLK, 16-bit I2S1 */
+#define CODEC_SPK_VOL   0x0404u 
+#define CODEC_ADDA_CLK  0x3114u
 #define I2S1_CTRL_MASTER   BIT(10)
 #define I2S1_CTRL_VAL      0x10000403u
 

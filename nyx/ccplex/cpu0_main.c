@@ -17,6 +17,7 @@
 #include <mem/heap.h>
 #include <soc/hw_init.h>
 
+#include "cpu0_dfll.h"
 #include "cpu0_host.h"
 #include "cpu0_rt.h"
 
@@ -39,6 +40,7 @@ static void __attribute__((noreturn)) _park(void)
 void nyx_cpu0_request(u32 req, u32 arg)
 {
     hw_display_external_end();
+    cpu0_dfll_disable(); /* disable needs i2c5 so it must be done here*/
     hw_deinit_devices();
 
     clean_inval_dcache_all();
@@ -87,6 +89,7 @@ void cpu0_main(void)
     _publish();
 
     heap_init((void *)CPU0_HEAP_ADDR);
+    cpu0_dfll_enable();
     nyx_cpu0_main();
     _park();
 }

@@ -61,7 +61,7 @@ CPU0_NAMES += diskio ff ffunicode ffsystem elfload elfreloc_arm blz bt gui_bt_pa
 		lv_theme lv_theme_hekate
 
 # CPU0's own parts (ccplex/).
-CPU0_NAMES += cpu0_start cpu0_main cpu0_libc cpu0_stubs
+CPU0_NAMES += cpu0_start cpu0_main cpu0_libc cpu0_stubs cpu0_dfll
 
 OBJS := $(addsuffix .o, $(OBJS))
 OBJS := $(addprefix $(BUILDDIR)/, $(OBJS))

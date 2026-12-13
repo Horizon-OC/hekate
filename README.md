@@ -8,13 +8,14 @@ It contains:
  - Bluetooth support
  - Seamless UX
  - Extremely fast Nyx (Nyx now runs on CPU0 instead of BPMP)
+   - CPU0@998MHz instead of BPMP@589MHz (~10x faster)
+   - CL-DVFS is also initialized for proper CPU behavior inside Nyx
  - SDMMC overclock support for resiliant cards (SDR125/SDR142/SDR166/SDR200 custom)
    - in my testing my sd express card, SDR200 seems to be the limit
  - Audio
    - Properly configure ALC5639 audio ic, with ADMA driver
    - WAV playback supported inside the file manager
    - Background music
- 
 # hekate - Nyx
 
 ![Image of Hekate](https://user-images.githubusercontent.com/3665130/60391760-bc1e8c00-9afe-11e9-8b7a-b065873081b2.png)

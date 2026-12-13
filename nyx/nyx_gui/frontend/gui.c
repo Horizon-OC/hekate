@@ -31,6 +31,7 @@
 #include "gui_l4t_oc.h"
 #include "gui_bt_pair.h"
 #include "gui_bgm.h"
+#include "cpu0_dfll.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
 #include <libs/lvgl/lvgl.h>
 #include <libs/lvgl/lv_draw/lv_draw_vbasic.h>
@@ -1633,12 +1634,14 @@ static void _update_fps(void *params)
 
 static void _update_clocks(void *params)
 {
+	cpu0_dfll_tick();
+
 	u32 cpu_khz = clock_get_dev_freq(CLK_PTO_CCLK_G_DIV2) * 2;
 	u32 emc_khz = clock_get_dev_freq(CLK_PTO_EMC);
 
-	char label[48];
-	s_printf(label, "CPU:  %d.%d MHz\nRAM:  %d.%d MHz",
-		cpu_khz / 1000, (cpu_khz % 1000) / 100,
+	char label[64];
+	s_printf(label, "CPU:  %d.%d MHz  %d mV\nRAM:  %d.%d MHz",
+		cpu_khz / 1000, (cpu_khz % 1000) / 100, cpu0_dfll_cpu_mv(),
 		emc_khz / 1000, (emc_khz % 1000) / 100);
 	lv_label_set_text(status_bar.clocks, label);
 	lv_obj_realign(status_bar.clocks);
@@ -2514,7 +2517,7 @@ static void _create_status_bar(lv_theme_t * th)
 
 	lv_obj_t *lbl_clocks = lv_label_create(status_bar_bg, NULL);
 	lv_obj_set_style(lbl_clocks, &hint_small_style_white);
-	lv_label_set_text(lbl_clocks, " CPU:  ----.- MHz\nRAM:  ----.- MHz");
+	lv_label_set_text(lbl_clocks, " CPU:  ----.- MHz  ---- mV\nRAM:  ----.- MHz");
 	lv_obj_align(lbl_clocks, lbl_left, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 6, 0);
 	status_bar.clocks = lbl_clocks;
 
