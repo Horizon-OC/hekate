@@ -528,6 +528,7 @@ static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 	}
 
 	// Poll Joy-Con.
+	gui_bt_pair_poll();
 	jc_gamepad_rpt_t *jc_pad = gui_bt_pair_merge(n_cfg.jc_disable ? NULL : joycon_poll());
 
 	if (!jc_pad)

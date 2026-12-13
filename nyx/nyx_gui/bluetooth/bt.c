@@ -52,6 +52,7 @@
 
 #define BT_POR_MS     200
 #define BT_RESET_MS   700
+#define BT_FAST_BAUD  3000000
 
 #define SCAN_LEN      0x08  /* inquiry length, x 1.28 s                    */
 #define SCAN_GUARD_MS 13000
@@ -96,6 +97,7 @@
 #define OP_READ_FEATURES    0x1003
 #define OP_READ_BUFFER      0x1005
 #define OP_READ_BDADDR      0x1009
+#define OP_UPDATE_BAUD      0xFC18   /* Broadcom */
 
 /* L2CAP. */
 #define PSM_HID_CTRL  0x0011
@@ -149,6 +151,7 @@ static const struct { u32 id; u8 cfg; } s_rails[] = {
 static u8 s_rail_saved[ARRAY_SIZE(s_rails)];
 static u8 s_ame_saved, s_32k_saved;
 static bool s_powered;
+static bool s_slow;
 
 /* HCI command credits and a small queue for when there are none. */
 #define CMDQ_N 8
@@ -496,7 +499,7 @@ static void _rx_byte(u8 b)
 
 /* Read until the line is quiet or max_us elapsed. */
 /* Line-idle timeout before a burst is considered finished. */
-#define RX_IDLE_US 2000
+#define RX_IDLE_US 200
 
 
 static void _rx_pump(u32 max_us)
@@ -1334,8 +1337,24 @@ bool gui_bt_open(void)
     _uart_flush(FCR_TRIG8);
     uart_set_mode(BT_UART, UART_MCR_RTS_EN | UART_MCR_CTS_EN);
 
+    static const u8 rate[6] = { 0, 0, BT_FAST_BAUD & 0xFF, (BT_FAST_BAUD >> 8) & 0xFF,
+                                (BT_FAST_BAUD >> 16) & 0xFF, 0 };
+    bool fast = !s_slow && _cmd_sync(OP_UPDATE_BAUD, rate, sizeof(rate), 500);
+    if (fast) {
+        msleep(5);
+        _uart_cfg(BT_FAST_BAUD, 0);
+        _uart_flush(FCR_TRIG8);
+        uart_set_mode(BT_UART, UART_MCR_RTS_EN | UART_MCR_CTS_EN);
+    }
+
     if (_cmd_sync(OP_READ_BDADDR, NULL, 0, 500))
         memcpy(s_local, s_cc.ret, 6);
+    else if (fast) {
+        s_slow = true;
+        _power_down();
+        s_state = BT_FAILED;
+        return false;
+    }
     if (_cmd_sync(OP_READ_BUFFER, NULL, 0, 500)) {
         s_acl_credits = s_cc.ret[3] | s_cc.ret[4] << 8;
         if (!s_acl_credits)
