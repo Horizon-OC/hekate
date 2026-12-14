@@ -537,6 +537,8 @@ void vic_set_surface(const vic_surface_t *sfc)
 		break;
 	}
 
+	memset(&vic_cfg, 0, sizeof(vic_config_t));
+
 	// Set output surface format.
 	vic_cfg.out_sfc_cfg.OutPixelFormat = pix_fmt;
 	vic_cfg.out_sfc_cfg.OutBlkKind     = BLK_KIND_PITCH;
@@ -611,6 +613,15 @@ void vic_set_surface(const vic_surface_t *sfc)
 	_vic_write_priv(VIC_BL_CONFIG, SLOTMASK(0x1F) | PROCESS_CFG_STRUCT_TRIGGER | SUBPARTITION_MODE);
 
 	// Wait for surface cache to get ready.
+	vic_wait_idle();
+}
+
+void vic_set_target(u32 dst_buf)
+{
+	vic_wait_idle();
+	vic_dst_buf = dst_buf;
+	_vic_write_priv(VIC_BL_TARGET_BASADR, dst_buf >> 8);
+	_vic_write_priv(VIC_BL_CONFIG, SLOTMASK(0x1F) | PROCESS_CFG_STRUCT_TRIGGER | SUBPARTITION_MODE);
 	vic_wait_idle();
 }
 

@@ -1770,6 +1770,14 @@ static void _dump(dpout_video_t *v)
     _vlog(v, "dump: end");
 }
 
+void dpout_video_flip(u32 fb)
+{
+    DC1(DC_CMD_DISPLAY_WINDOW_HEADER) = WINDOW_A_SELECT;
+    DC1(DC_WINBUF_START_ADDR) = fb;
+    DC1(DC_CMD_STATE_CONTROL) = GENERAL_UPDATE | WIN_A_UPDATE;
+    DC1(DC_CMD_STATE_CONTROL) = GENERAL_ACT_REQ | WIN_A_ACT_REQ;
+}
+
 static bool s_plls_started;
 static int _video_start(dpout_video_t *v, const dpout_sink_t *s, u32 fb, u8 max_rate);
 

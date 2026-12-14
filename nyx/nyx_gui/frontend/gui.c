@@ -51,7 +51,6 @@ extern volatile nyx_storage_t *nyx_str;
 extern lv_res_t launch_payload(lv_obj_t *list);
 extern bpmp_freq_t bpmp_fid_current;
 static void gui_tv_service(void);
-static bool gui_tv_console_dark(void);
 static bool gui_tv_active(void);
 static void _disp_fb_sync(void);
 static void _disp_layer_off(void);
@@ -351,6 +350,8 @@ static u32 fb_vic_src = NYX_FB2_ADDRESS;
 static u32 wp_layer;
 static u32 wp_vic_src;
 static u32 wp_vic_w;
+static bool tv_compose; // VIC composites the TV picture, not the console's.
+static u32 tv_back;
 
 static void _disp_compose(void)
 {
@@ -364,8 +365,43 @@ static void _disp_compose(void)
 		wp_vic_src = bg;
 		wp_vic_w = bg_w;
 	}
+
+	u32 tv_frame = 0;
+	if (tv_compose) {
+		tv_back = (tv_back + 1) % TV_FB_COUNT;
+		tv_frame = TV_FB_ADDRESS + tv_back * TV_FB_STRIDE;
+		vic_set_target(tv_frame);
+	}
+
 	vic_compose_poll(gui_bt_pair_poll);
+
+	if (tv_compose) {
+		vic_wait_idle_poll(gui_bt_pair_poll);
+		dpout_video_flip(tv_frame);
+	}
 	_fps_frames++;
+}
+
+static void _disp_tv_compose(bool on)
+{
+	vic_surface_t sfc;
+	sfc.src_buf  = NYX_FB2_ADDRESS;
+	sfc.dst_buf  = on ? TV_FB_ADDRESS : NYX_FB_ADDRESS;
+	sfc.width    = 1280;
+	sfc.height   = 720;
+	sfc.pix_fmt  = VIC_PIX_FORMAT_X8R8G8B8;
+	sfc.rotation = on ? VIC_ROTATION_0 : VIC_ROTATION_270;
+
+	vic_wait_idle_poll(gui_bt_pair_poll);
+	vic_set_surface(&sfc);
+
+	fb_next = fb_vic_src = NYX_FB2_ADDRESS;
+	wp_vic_src = 0;
+	wp_vic_w = 0;
+	tv_back = 0;
+	tv_compose = on;
+
+	_disp_compose();
 }
 
 static void _disp_layer_off(void)
@@ -451,7 +487,7 @@ u32 gui_wallpaper_frame(void)
 
 bool gui_wallpaper_layer(const void *frame)
 {
-	if (!disp_init_done || gui_tv_active() || gui_tv_console_dark()) {
+	if (!disp_init_done || (gui_tv_active() && !tv_compose)) {
 		_disp_layer_off();
 		return false;
 	}
@@ -483,9 +519,7 @@ static void _disp_fb_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const
 {
 	/* A refresh can contain many small rectangles. Wait once before updating
 	 * the source buffer, then present their completed frame together. */
-	/* TV-only mode turns the console panel off, so skip the VIC rotation
-	 * and console framebuffer copy entirely while docked. */
-	if (!display_frame_dirty && disp_init_done && !gui_tv_console_dark())
+	if (!display_frame_dirty && disp_init_done)
 		vic_wait_idle_poll(gui_bt_pair_poll);
 
 	bool full = !x1 && !y1 && x2 == 1279 && y2 == 719;
@@ -522,10 +556,7 @@ static void _disp_fb_present(uint32_t elapsed, uint32_t pixels)
 	// Publish the shared source before either display engine consumes it.
 	if (disp_init_done)
 	{
-		if (!gui_tv_console_dark())
-			_disp_compose();
-		else
-			_fps_frames++;
+		_disp_compose();
 	}
 	else if (display_frame_ready)
 	{
@@ -3112,11 +3143,6 @@ static void _tv_audio_stop(void)
     dpout_audio_disable();
 }
 
-static bool gui_tv_console_dark(void)
-{
-    return tv.console_dark;
-}
-
 static void gui_tv_screen_configure(void)
 {
     if (tv.mirrored && !tv.console_dark) {
@@ -3142,6 +3168,8 @@ static void _stop(void)
     gui_tv_screen_configure();
     _tv_audio_stop();
     dpout_video_stop();
+    if (tv_compose)
+        _disp_tv_compose(false);
     dock_stop(&tv.dock);
     dpout_aux_end();
 
@@ -3274,6 +3302,8 @@ static void gui_tv_service(void)
         }
         tv.mirrored = true;
         gui_tv_screen_configure();
+        if (disp_init_done)
+            _disp_tv_compose(true);
         _tv_audio_start();
         gui_bt_pair_show();
         return;

@@ -83,6 +83,10 @@
 // Wallpaper with blurred parts, composited under the UI. 0x384000.
 #define WP_BACKDROP_ADDR 0xF8400000
 
+#define TV_FB_ADDRESS    0xF9000000 // Up to 0xF9C00000.
+#define  TV_FB_STRIDE      0x400000
+#define  TV_FB_COUNT              3
+
 // Animated wallpaper. Shares the RAM disk, so only one of the two is in use.
 #define WP_ARENA_ADDR  0x96000000 // AV1 decoder memory.
 #define  WP_ARENA_SZ   0x4000000  // 64MB.
