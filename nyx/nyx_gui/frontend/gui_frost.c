@@ -463,22 +463,21 @@ bool gui_frost_capture(u32 frame)
 
 	const u32 *src = (const u32 *)frame;
 
-	// A few samples from every block are plenty for a blur.
+	// Four samples from every block (pixels 1 and 3 of two rows) are plenty for a blur.
 	for (u32 j = 0; j < FS_H; j++)
 	{
-		for (u32 i = 0; i < FS_W; i++)
+		const u32 *r0 = src + (j * FS_SCALE + FS_SCALE / 4) * 1280;
+		const u32 *r1 = src + (j * FS_SCALE + FS_SCALE * 3 / 4) * 1280;
+		u32 *out = fs_blur + j * FS_W;
+
+		// Four blocks at a time, de-interleaved so each vector holds one pixel position.
+		for (u32 i = 0; i < FS_W; i += 4)
 		{
-			u32 rb = 0, g = 0;
-			for (u32 s = 0; s < 4; s++)
-			{
-				u32 x = i * FS_SCALE + FS_SCALE / 4 + (s & 1) * (FS_SCALE / 2);
-				u32 y = j * FS_SCALE + FS_SCALE / 4 + (s >> 1) * (FS_SCALE / 2);
-				u32 p = src[y * 1280 + x];
-				rb += p & 0x00FF00FF;
-				g  += p & 0x0000FF00;
-			}
-			// Each lane holds a sum of four values, shift and mask back to 8 bits.
-			fs_blur[j * FS_W + i] = ((rb >> 2) & 0x00FF00FF) | ((g >> 2) & 0x0000FF00);
+			uint32x4x4_t a = vld4q_u32((const uint32_t *)(r0 + i * FS_SCALE));
+			uint32x4x4_t b = vld4q_u32((const uint32_t *)(r1 + i * FS_SCALE));
+			uint8x16_t top = vrhaddq_u8(vreinterpretq_u8_u32(a.val[1]), vreinterpretq_u8_u32(a.val[3]));
+			uint8x16_t bot = vrhaddq_u8(vreinterpretq_u8_u32(b.val[1]), vreinterpretq_u8_u32(b.val[3]));
+			vst1q_u8((u8 *)(out + i), vhaddq_u8(top, bot));
 		}
 	}
 
