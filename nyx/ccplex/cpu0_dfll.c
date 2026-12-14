@@ -29,7 +29,8 @@
 
 #include "cpu0_dfll.h"
 
-#define CALIBRATE_MS     5000
+#define CALIBRATE_MS     (5 * 60 * 1000)
+#define CALIBRATE_DELTA  200 /* 2 C, in 0.01 C. */
 #define TRIP_HYSTERESIS  2
 
 #define DFLL(off)              (*(vu32 *)(0x70110000 + (off)))
@@ -182,6 +183,7 @@ static u32 speedo;
 static u32 dvco_min_khz;
 static u32 dvco_floor_khz[2]; /* 0: cold 1: warm*/
 static u32 calibrated_ms;
+static int calibrated_temp; /* 0.01 C, 0: unknown. */
 static u32 thermal_idx;
 static bool high_tune;
 
@@ -477,8 +479,16 @@ static u32 _calibrate(void) {
 	return (avg_khz + DFLL_STEP_KHZ / 2) / DFLL_STEP_KHZ * DFLL_STEP_KHZ;
 }
 
+static int _soc_temp(void) {
+	u32 raw = tmp451_get_soc_temp(false);
+	u32 deg = raw >> 8;
+
+	return !deg || deg > 120 ? 0 : (int)(deg * 100 + (raw & 0xFF));
+}
+
 static bool _recalibrate(void) {
 	calibrated_ms = get_tmr_ms();
+	calibrated_temp = _soc_temp();
 
 	u32 measured = _calibrate();
 	if (!measured) {
@@ -569,10 +579,10 @@ void cpu0_dfll_enable(void) {
 	}
 }
 
-static u32 _thermal_index(void) {
-	u32 temp = tmp451_get_soc_temp(false) >> 8;
+static u32 _thermal_index(int centi) {
+	u32 temp = centi / 100;
 
-	if (!temp || temp > 120) {
+	if (!temp) {
 		return 0;
 	}
 
@@ -590,7 +600,8 @@ void cpu0_dfll_tick(void) {
 	if (!dfll_active)
 		return;
 
-	u32 idx = _thermal_index();
+	int temp = _soc_temp();
+	u32 idx = _thermal_index(temp);
 	if (idx != thermal_idx) {
 		const thermal_t *old = &chip.thermal[thermal_idx];
 		bool changed = old->floor_uv != chip.thermal[idx].floor_uv || old->cap_uv != chip.thermal[idx].cap_uv;
@@ -600,13 +611,11 @@ void cpu0_dfll_tick(void) {
 			u32 known = dvco_floor_khz[chip.thermal[idx].floor_uv < chip.thermal[0].floor_uv];
 			dvco_min_khz = known ? known : _estimate_dvco_min();
 			_request(dvco_min_khz);
-			usleep(chip.settle_us);
-			_recalibrate();
-			return;
 		}
 	}
 
-	if (get_tmr_ms() - calibrated_ms >= CALIBRATE_MS)
+	int delta = temp && calibrated_temp ? temp - calibrated_temp : 0;
+	if (delta >= CALIBRATE_DELTA || delta <= -CALIBRATE_DELTA || get_tmr_ms() - calibrated_ms >= CALIBRATE_MS)
 		_recalibrate();
 }
 
