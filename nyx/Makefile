@@ -38,7 +38,7 @@ OBJS += bpmp ccplex clock di i2c irq timer gpio pinmux pmc uart fuse \
 # CPU0 objects: all of Nyx.
 CPU0_NAMES =  nyx heap gfx config \
 		gui gui_info gui_tools gui_options gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
-		gui_tools_files gui_bgm gui_wallpaper gui_l4t_oc gui_modchip fe_emummc_tools fe_emmc_tools
+		gui_tools_files gui_bgm gui_wallpaper gui_l4t_oc gui_modchip gui_frost fe_emummc_tools fe_emmc_tools
 
 CPU0_NAMES += actmon audio hda clock di vic i2c timer gpio pinmux pmc se smmu tsec uart fuse kfuse \
 		mc sdram ramdisk sdmmc sdmmc_driver emmc sd nx_emmc_bis \

@@ -34,6 +34,7 @@
 #include "gui_bt_pair.h"
 #include "gui_bgm.h"
 #include "gui_wallpaper.h"
+#include "gui_frost.h"
 #include "cpu0_dfll.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
 #include <libs/lvgl/lvgl.h>
@@ -377,6 +378,64 @@ void gui_wallpaper_sync(void)
 {
 	if (disp_init_done)
 		vic_wait_idle();
+}
+
+void gui_frost_apply_styles(void)
+{
+	bool on = n_cfg.frosted_glass != 0;
+
+	gui_frost_set_strength(n_cfg.frosted_glass);
+
+	// Everything that has a body turns into glass: panels, popups, buttons, lists, dropdowns.
+	lv_theme_t *t = lv_theme_get_current();
+	struct { lv_style_t *style; u8 mode; bool round; } glass[] = {
+		{ (lv_style_t *)t->cont,          1, false },
+		{ (lv_style_t *)t->mbox.bg,       2, false },
+		{ (lv_style_t *)t->win.header,    1, false },
+		{ (lv_style_t *)t->btn.rel,       1, false },
+		{ (lv_style_t *)t->btn.pr,        1, false },
+		{ (lv_style_t *)t->btn.tgl_rel,   1, false },
+		{ (lv_style_t *)t->btn.tgl_pr,    1, false },
+		{ (lv_style_t *)t->btn.ina,       1, false },
+		{ (lv_style_t *)t->list.bg,       1, true  },
+		{ (lv_style_t *)t->ddlist.bg,     2, true  },
+		{ (lv_style_t *)t->ddlist.bgo,    2, true  },
+		{ &btn_transp_rel,                1, false },
+		{ &btn_transp_pr,                 1, false },
+		{ &btn_transp_tgl_rel,            1, false },
+		{ &btn_transp_tgl_pr,             1, false },
+		{ &btn_transp_ina,                1, false },
+		{ &ddlist_transp_bg,              2, true  },
+	};
+	static struct { u8 opa; lv_coord_t radius; } orig[ARRAY_SIZE(glass)];
+	static bool saved;
+
+	for (u32 i = 0; i < ARRAY_SIZE(glass); i++)
+	{
+		lv_style_t *st = glass[i].style;
+		if (!st)
+			continue;
+		if (!saved)
+		{
+			orig[i].opa = st->body.opa;
+			orig[i].radius = st->body.radius;
+		}
+
+		st->frost = on ? glass[i].mode : 0;
+		// The semi-transparent buttons already have an opacity of their own.
+		st->body.opa = on ? (i >= 11 && i <= 15 ? LV_OPA_50 : gui_frost_tint_opa()) : orig[i].opa;
+		if (glass[i].round)
+			st->body.radius = on ? 6 : orig[i].radius;
+	}
+	saved = true;
+
+	if (lv_scr_act())
+		lv_obj_invalidate(lv_scr_act());
+}
+
+u32 gui_wallpaper_frame(void)
+{
+	return wp_layer;
 }
 
 bool gui_wallpaper_layer(const void *frame)
@@ -1076,6 +1135,11 @@ lv_obj_t *nyx_create_standard_window(const char *win_title, lv_action_t close_ac
 	lv_style_copy(&win_bg_style, &lv_style_plain);
 	win_bg_style.body.main_color = lv_theme_get_current()->bg->body.main_color;
 	win_bg_style.body.grad_color = win_bg_style.body.main_color;
+
+	// Frosted glass: tint over a blurred copy of the wallpaper.
+	win_bg_style.frost = n_cfg.frosted_glass && gui_frost_capture(wp_layer);
+	if (win_bg_style.frost)
+		win_bg_style.body.opa = gui_frost_tint_opa();
 
 	lv_obj_t *win = lv_win_create(lv_scr_act(), NULL);
 	lv_win_set_title(win, win_title);
@@ -1889,6 +1953,13 @@ static lv_obj_t *create_window_launch(const char *win_title)
 		win_bg_style.body.opa = LV_OPA_TRANSP;
 		lv_win_set_style(win, LV_WIN_STYLE_HEADER, &win_header);
 	}
+	else
+	{
+		// Frosted glass, same as the other windows.
+		win_bg_style.frost = n_cfg.frosted_glass && gui_frost_capture(wp_layer);
+		if (win_bg_style.frost)
+			win_bg_style.body.opa = gui_frost_tint_opa();
+	}
 
 	lv_win_set_style(win, LV_WIN_STYLE_BG, &win_bg_style);
 
@@ -2619,8 +2690,7 @@ static void _create_status_bar(lv_theme_t * th)
 	lv_obj_set_size(btn_mid, LV_DPI * 17 / 8, LV_DPI / 2);
 	lv_obj_align(btn_mid, NULL, LV_ALIGN_CENTER, 0, 0);
 	status_bar.mid = btn_mid;
-	lv_obj_set_opa_scale(btn_mid, LV_OPA_0);
-	lv_obj_set_opa_scale_enable(btn_mid, true);
+	lv_obj_set_hidden(btn_mid, true);
 	lv_obj_set_click(btn_mid, false);
 	lv_btn_set_action(btn_mid, LV_BTN_ACTION_CLICK, _save_options_action);
 }
@@ -2668,7 +2738,7 @@ static lv_res_t _show_hide_save_button(lv_obj_t *tv, uint16_t tab_idx)
 	if (tab_idx == 5) // Options.
 	{
 		lv_btn_set_action(status_bar.mid, LV_BTN_ACTION_CLICK, _save_options_action);
-		lv_obj_set_opa_scale(status_bar.mid, LV_OPA_COVER);
+		lv_obj_set_hidden(status_bar.mid, false);
 		lv_obj_set_click(status_bar.mid, true);
 
 		lv_obj_set_hidden(status_bar.clocks, true);
@@ -2677,7 +2747,7 @@ static lv_res_t _show_hide_save_button(lv_obj_t *tv, uint16_t tab_idx)
 	}
 	else
 	{
-		lv_obj_set_opa_scale(status_bar.mid, LV_OPA_0);
+		lv_obj_set_hidden(status_bar.mid, true);
 		lv_obj_set_click(status_bar.mid, false);
 
 		lv_obj_set_hidden(status_bar.clocks, false);
@@ -2755,6 +2825,8 @@ static void _nyx_set_default_styles(lv_theme_t * th)
 	ddlist_transp_sel.body.main_color = LV_COLOR_HEX(0x4D4D4D);
 	ddlist_transp_sel.body.grad_color = ddlist_transp_sel.body.main_color;
 	ddlist_transp_sel.body.opa = 180; // 70.6%.
+
+	gui_frost_apply_styles();
 
 	lv_style_copy(&tabview_btn_pr, th->tabview.btn.pr);
 	tabview_btn_pr.body.main_color = LV_COLOR_HEX(0xFFFFFF);

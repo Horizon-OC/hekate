@@ -60,6 +60,8 @@ extern lv_style_t monospace_text;
 
 extern lv_obj_t *payload_list;
 extern lv_obj_t *autorcm_btn;
+
+void gui_frost_apply_styles(void);
 extern lv_obj_t *close_btn;
 
 enum {

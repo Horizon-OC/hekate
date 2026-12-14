@@ -696,7 +696,7 @@ static const u16 theme_colors[18] = {
 
 lv_res_t _action_win_nyx_colors_close(lv_obj_t * btn)
 {
-	lv_obj_set_opa_scale(status_bar.mid, LV_OPA_COVER);
+	lv_obj_set_hidden(status_bar.mid, false);
 	lv_obj_set_click(status_bar.mid, true);
 
 	return nyx_win_close_action(btn);
@@ -895,7 +895,7 @@ static lv_res_t _create_window_nyx_colors(lv_obj_t *btn)
 
 	_show_new_nyx_color(false);
 
-	lv_obj_set_opa_scale(status_bar.mid, LV_OPA_0);
+	lv_obj_set_hidden(status_bar.mid, true);
 	lv_obj_set_click(status_bar.mid, false);
 
 	return LV_RES_OK;
@@ -1430,17 +1430,21 @@ static lv_res_t _home_screen_action(lv_obj_t *ddlist)
 	return LV_RES_OK;
 }
 
-static lv_res_t _train_mode_action(lv_obj_t *btn)
+static lv_obj_t *frost_val_lbl;
+
+static lv_res_t _frosted_glass_action(lv_obj_t *slider)
 {
-	n_cfg.train_mode = !n_cfg.train_mode;
+	n_cfg.frosted_glass = lv_slider_get_value(slider);
 
-	if (n_cfg.train_mode)
-		lv_btn_set_state(btn, LV_BTN_STATE_TGL_REL);
+	char txt[8];
+	if (n_cfg.frosted_glass)
+		s_printf(txt, "%d", n_cfg.frosted_glass);
 	else
-		lv_btn_set_state(btn, LV_BTN_STATE_REL);
-	nyx_generic_onoff_toggle(btn);
+		strcpy(txt, "Off");
+	lv_label_set_text(frost_val_lbl, txt);
 
-	create_nyx_config_entry(false);
+	gui_frost_apply_styles();
+	nyx_changes_made = true;
 
 	return LV_RES_OK;
 }
@@ -1634,7 +1638,7 @@ static void _check_nyx_changes()
 static lv_res_t _action_win_nyx_options_close(lv_obj_t *btn)
 {
 	// Hide status bar options save button.
-	lv_obj_set_opa_scale(status_bar.mid, LV_OPA_0);
+	lv_obj_set_hidden(status_bar.mid, true);
 	lv_obj_set_click(status_bar.mid, false);
 
 	lv_obj_set_hidden(status_bar.clocks, false);
@@ -1940,7 +1944,7 @@ lv_res_t create_win_nyx_options(lv_obj_t *parrent_btn)
 
 	// Enable save options button in status bar and set action.
 	lv_btn_set_action(status_bar.mid, LV_BTN_ACTION_CLICK, _save_nyx_options_action);
-	lv_obj_set_opa_scale(status_bar.mid, LV_OPA_COVER);
+	lv_obj_set_hidden(status_bar.mid, false);
 	lv_obj_set_click(status_bar.mid, true);
 
 	lv_obj_set_top(l_cont, true); // Set the ddlist container at top.
@@ -2198,7 +2202,7 @@ static void _create_tab_options_advanced(lv_theme_t *th, lv_obj_t *parent)
 	lv_label_set_static_text(label_sep, "");
 
 	lv_obj_t *label_txt = lv_label_create(h1, NULL);
-	lv_label_set_static_text(label_txt, "DRAM");
+	lv_label_set_static_text(label_txt, "Appearance");
 	lv_obj_set_style(label_txt, th->label.prim);
 	lv_obj_align(label_txt, label_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, -LV_DPI * 3 / 10);
 
@@ -2208,33 +2212,37 @@ static void _create_tab_options_advanced(lv_theme_t *th, lv_obj_t *parent)
 	lv_line_set_style(line_sep, th->line.decor);
 	lv_obj_align(line_sep, label_txt, LV_ALIGN_OUT_BOTTOM_LEFT, -(LV_DPI / 4), LV_DPI / 8);
 
-	// DRAM training on/off. Mariko only
-	if (h_cfg.t210b01)
-	{
-		lv_obj_t *btn_train = lv_btn_create(h1, NULL);
-		nyx_create_onoff_button(th, h1, btn_train, SYMBOL_REFRESH" DRAM Training", _train_mode_action, true);
-		lv_obj_align(btn_train, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 10);
-		if (n_cfg.train_mode)
-			lv_btn_set_state(btn_train, LV_BTN_STATE_TGL_REL);
-		nyx_generic_onoff_toggle(btn_train);
+	// Frosted glass strength.
+	lv_obj_t *label_frost_t = lv_label_create(h1, NULL);
+	lv_label_set_static_text(label_frost_t, SYMBOL_SETTINGS" Frosted Glass");
+	lv_obj_set_style(label_frost_t, th->label.prim);
+	lv_obj_align(label_frost_t, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
 
-		lv_obj_t *label_txt2 = lv_label_create(h1, NULL);
-		lv_label_set_recolor(label_txt2, true);
-		lv_label_set_static_text(label_txt2,
-			"Trains DRAM to 1600 MHz on Nyx boot.\n"
-			"#FF8000 Disable only if your console hangs or fails to boot.#");
-		lv_obj_set_style(label_txt2, &hint_small_style);
-		lv_obj_align(label_txt2, btn_train, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 12);
+	lv_obj_t *slider_frost = lv_slider_create(h1, NULL);
+	lv_obj_set_size(slider_frost, LV_DPI * 2, LV_DPI / 3);
+	lv_slider_set_range(slider_frost, 0, 10);
+	lv_slider_set_value(slider_frost, n_cfg.frosted_glass);
+	lv_slider_set_action(slider_frost, _frosted_glass_action);
+	lv_obj_align(slider_frost, label_frost_t, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 5);
+
+	frost_val_lbl = lv_label_create(h1, NULL);
+	if (n_cfg.frosted_glass)
+	{
+		char txt[8];
+		s_printf(txt, "%d", n_cfg.frosted_glass);
+		lv_label_set_text(frost_val_lbl, txt);
 	}
 	else
-	{
-		lv_obj_t *label_txt2 = lv_label_create(h1, NULL);
-		lv_label_set_recolor(label_txt2, true);
-		lv_label_set_static_text(label_txt2,
-			"#C7EA46 DRAM is trained automatically by Minerva on this console.#");
-		lv_obj_set_style(label_txt2, &hint_small_style);
-		lv_obj_align(label_txt2, line_sep, LV_ALIGN_OUT_BOTTOM_LEFT, LV_DPI / 4, LV_DPI / 4);
-	}
+		lv_label_set_static_text(frost_val_lbl, "Off");
+	lv_obj_align(frost_val_lbl, slider_frost, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 4, 0);
+
+	lv_obj_t *label_frost = lv_label_create(h1, NULL);
+	lv_label_set_recolor(label_frost, true);
+	lv_label_set_static_text(label_frost,
+		"Windows and buttons show a live blurred copy of the wallpaper.\n"
+		"#FF8000 0 turns it off. Higher values blur and tint more. Needs a wallpaper.#");
+	lv_obj_set_style(label_frost, &hint_small_style);
+	lv_obj_align(label_frost, slider_frost, LV_ALIGN_OUT_BOTTOM_LEFT, 0, LV_DPI / 5);
 
 	// Create CPU container
 	lv_obj_t *h2 = lv_cont_create(parent, NULL);

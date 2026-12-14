@@ -59,13 +59,13 @@ typedef struct _nyx_config
 	u32 timeoffset;
 	u32 timedst;
 	u32 home_screen;
+	u32 frosted_glass;
 	u32 verification;
 	u32 password;
 	u32 ums_emmc_rw;
 	u32 jc_disable;
 	u32 jc_force_right;
 	u32 cpu_clock;     // MHz.
-	u32 train_mode;
 	u32 bgm_volume;    // 0 - 100 %.
 	char bgm_path[256]; // Looped WAV file. Empty for none.
 } nyx_config;

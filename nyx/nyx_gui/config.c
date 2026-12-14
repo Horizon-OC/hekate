@@ -55,13 +55,13 @@ void set_nyx_default_configuration()
 	n_cfg.timeoffset     = 0;
 	n_cfg.timedst        = 1;
 	n_cfg.home_screen    = 0;
+	n_cfg.frosted_glass  = 0;
 	n_cfg.verification   = 1;
 	n_cfg.password		 = 0;
 	n_cfg.ums_emmc_rw    = 0;
 	n_cfg.jc_disable     = 0;
 	n_cfg.jc_force_right = 0;
 	n_cfg.cpu_clock      = 1020;
-	n_cfg.train_mode = 1;
 	n_cfg.bgm_volume     = 50;
 	n_cfg.bgm_path[0]    = 0;
 }
@@ -252,6 +252,10 @@ int create_nyx_config_entry(bool force_unmount)
 	itoa(n_cfg.ums_emmc_rw, lbuf, 10);
 	f_puts(lbuf, &fp);
 
+	f_puts("\nfrostedglass=", &fp);
+	itoa(n_cfg.frosted_glass, lbuf, 10);
+	f_puts(lbuf, &fp);
+
 	f_puts("\njcdisable=", &fp);
 	itoa(n_cfg.jc_disable, lbuf, 10);
 	f_puts(lbuf, &fp);
@@ -262,10 +266,6 @@ int create_nyx_config_entry(bool force_unmount)
 
 	f_puts("\ncpuclock=", &fp);
 	itoa(n_cfg.cpu_clock, lbuf, 10);
-	f_puts(lbuf, &fp);
-
-	f_puts("\ntrainmode=", &fp);
-	itoa(n_cfg.train_mode, lbuf, 10);
 	f_puts(lbuf, &fp);
 
 	f_puts("\nbgmvolume=", &fp);

@@ -39,6 +39,8 @@ static void lv_draw_shadow_full_straight(const lv_area_t * coords, const lv_area
 
 static uint16_t lv_draw_cont_radius_corr(uint16_t r, lv_coord_t w, lv_coord_t h);
 
+void (*lv_draw_frost_cb)(const lv_area_t * coords, const lv_area_t * mask, uint16_t radius, uint8_t mode) = NULL;
+
 #if LV_ANTIALIAS
 static lv_opa_t antialias_get_opa_circ(lv_coord_t seg, lv_coord_t px_id, lv_opa_t opa);
 #endif
@@ -72,6 +74,8 @@ void lv_draw_rect(const lv_area_t * coords, const lv_area_t * mask, const lv_sty
     }
 #endif
     if(style->body.empty == 0 && style->body.opa >= LV_OPA_MIN) {
+        if(style->frost && lv_draw_frost_cb && opa_scale >= LV_OPA_MIN) lv_draw_frost_cb(coords, mask, style->body.radius, style->frost);
+
         lv_draw_rect_main_mid(coords, mask, style, opa_scale);
 
         if(style->body.radius != 0) {

@@ -259,14 +259,14 @@ skip_main_cfg_parse:
 					n_cfg.password       = atoi(kv->val);
 				else if (!strcmp("umsemmcrw",    kv->key))
 					n_cfg.ums_emmc_rw    = atoi(kv->val) == 1;
+				else if (!strcmp("frostedglass", kv->key))
+					n_cfg.frosted_glass  = MIN(atoi(kv->val), 10);
 				else if (!strcmp("jcdisable",    kv->key))
 					n_cfg.jc_disable     = atoi(kv->val) == 1;
 				else if (!strcmp("jcforceright", kv->key))
 					n_cfg.jc_force_right = atoi(kv->val) == 1;
 				else if (!strcmp("cpuclock",     kv->key))
 					n_cfg.cpu_clock      = atoi(kv->val);
-				else if (!strcmp("trainmode", kv->key))
-					n_cfg.train_mode = atoi(kv->val);
 				else if (!strcmp("bgmvolume",    kv->key))
 					n_cfg.bgm_volume     = MIN(atoi(kv->val), 100);
 				else if (!strcmp("bgm",          kv->key) && strlen(kv->val) < sizeof(n_cfg.bgm_path))
@@ -425,7 +425,7 @@ static void _nyx_bpmp_init()
 
 	bool trained = false;
 
-	if (!h_cfg.t210b01 || n_cfg.train_mode != TRAIN_MODE_DISABLE) {
+	{
 		// Train DRAM and switch to max frequency.
 		minerva_init((minerva_str_t *)&nyx_str->minerva);
 
@@ -433,7 +433,7 @@ static void _nyx_bpmp_init()
 			minerva_change_freq(FREQ_1600);
 	}
 
-	if (h_cfg.t210b01 && n_cfg.train_mode != TRAIN_MODE_DISABLE) {
+	if (h_cfg.t210b01) {
 		MarikoTrainMemory(&trained);
 
 		if (!trained) {

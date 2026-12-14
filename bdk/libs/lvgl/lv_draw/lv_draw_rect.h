@@ -36,6 +36,8 @@ extern "C" {
  */
 void lv_draw_rect(const lv_area_t * coords, const lv_area_t * mask, const lv_style_t * style, lv_opa_t opa_scale);
 
+extern void (*lv_draw_frost_cb)(const lv_area_t * coords, const lv_area_t * mask, uint16_t radius, uint8_t mode);
+
 /**********************
  *      MACROS
  **********************/

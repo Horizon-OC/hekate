@@ -51,6 +51,7 @@ typedef uint8_t lv_shadow_type_t;
 typedef struct
 {
     uint8_t glass :1;           /*1: Do not inherit this style*/
+    uint8_t frost :2;           /*1: Blurred wallpaper under the body, 2: blurred content under it too*/
 
     struct {
         lv_color_t main_color;
