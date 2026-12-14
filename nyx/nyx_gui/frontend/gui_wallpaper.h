@@ -27,4 +27,7 @@ bool gui_wallpaper_layer(const void *frame);
 
 void gui_wallpaper_sync(void);
 
+/* True once VIC can be used. */
+bool gui_vic_ready(void);
+
 #endif

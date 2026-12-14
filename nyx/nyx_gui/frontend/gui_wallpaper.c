@@ -240,16 +240,201 @@ static void _show(const u8 *data)
 	wp_active = true;
 }
 
+/*
+ * VIC's color matrix. How it scales the coefficients and the offsets, and which
+ * plane and color each row and column mean, is measured on flat test images.
+ */
+#define YUV_R_SHIFT 8
+
+static s32 yuv_coeff[3][4];
+static s32 yuv_state; // 0 not tried yet, 1 works, -1 failed.
+
+// Converts a flat 1280x64 image and returns a pixel of it.
+static bool _yuv_probe(const s32 coeff[3][4], u8 y, u8 u, u8 v, u32 *pixel)
+{
+	u8 *src = (u8 *)WP_BACKDROP_ADDR;
+	vu32 *dst = (vu32 *)(WP_BACKDROP_ADDR + 0x40000);
+
+	memset(src, y, 1280 * 64);
+	memset(src + 0x20000, u, 768 * 32);
+	memset(src + 0x30000, v, 768 * 32);
+	dst[32 * 1280 + 640] = 0x00ABCDEF;
+	__asm__ volatile("dsb sy" ::: "memory");
+
+	if (vic_resize_begin())
+		return false;
+	int res = vic_yuv_to_rgb((u32)src, (u32)src + 0x20000, (u32)src + 0x30000, 768, (u32)dst, 1280, 64,
+		coeff, YUV_R_SHIFT);
+	if (vic_resize_end() || res)
+		return false;
+
+	*pixel = dst[32 * 1280 + 640];
+
+	return *pixel != 0x00ABCDEF;
+}
+
+// The strongest of the three color bytes of a pixel.
+static u32 _yuv_strongest(u32 pixel, u32 *index)
+{
+	u32 value = 0;
+
+	for (u32 i = 0; i < 3; i++) {
+		u32 byte = (pixel >> (i * 8)) & 0xFF;
+		if (byte >= value) {
+			value = byte;
+			*index = i;
+		}
+	}
+
+	return value;
+}
+
+// The power of two nearest to num / den, as its exponent.
+static s32 _log2_ratio(u32 num, u32 den)
+{
+	s32 exp = 0;
+	while (num * 2 > den * 3) {
+		den *= 2;
+		exp++;
+	}
+	while (num * 3 < den * 2) {
+		num *= 2;
+		exp--;
+	}
+
+	return exp;
+}
+
+static bool _yuv_calibrate()
+{
+	u32 byte_of_row[3], value[3], pixel;
+	s32 coeff[3][4];
+	u32 x = 256;
+
+	// Row r alone takes column r + 1: it shows which color byte the row is.
+	for (u32 attempt = 0;; attempt++) {
+		bool again = false;
+
+		for (u32 r = 0; r < 3; r++) {
+			memset(coeff, 0, sizeof(coeff));
+			coeff[r][(r + 1) % 3] = x;
+			if (!_yuv_probe(coeff, 200, 100, 50, &pixel))
+				return false;
+			value[r] = _yuv_strongest(pixel, &byte_of_row[r]);
+			if (value[r] >= 250 || value[r] < 8)
+				again = true;
+		}
+
+		if (!again)
+			break;
+		if (attempt >= 8)
+			return false;
+
+		bool high = value[0] >= 250 || value[1] >= 250 || value[2] >= 250;
+		x = high ? x / 4 : x * 4;
+		if (!x || x > 0x40000)
+			return false;
+	}
+
+	// The test planes are 200, 100 and 50, so their order tells them apart.
+	u32 plane_of_col[3];
+	for (u32 r = 0; r < 3; r++) {
+		u32 above = 0;
+		for (u32 other = 0; other < 3; other++)
+			above += value[other] > value[r];
+		plane_of_col[(r + 1) % 3] = above;
+	}
+	u32 largest = MAX(value[0], MAX(value[1], value[2]));
+
+	// out = in * coefficient * 2^gain.
+	s32 gain = _log2_ratio(largest, 200 * x);
+
+	// out = offset * 2^offs.
+	s32 offs = 0, offset = 0;
+	u32 index, out = 0;
+	for (u32 bit = 4; bit <= 18; bit++) {
+		memset(coeff, 0, sizeof(coeff));
+		offset = 1 << bit;
+		coeff[0][3] = coeff[1][3] = coeff[2][3] = offset;
+		if (!_yuv_probe(coeff, 0, 0, 0, &pixel))
+			return false;
+		out = _yuv_strongest(pixel, &index);
+		if (out >= 24 && out <= 224)
+			break;
+	}
+	if (out < 24 || out > 224)
+		return false;
+	offs = _log2_ratio(out, offset);
+
+	// BT.709 limited range, per color byte (blue, green, red) and plane (Y, U, V), x64.
+	static const s32 bt709[3][3] = { { 74, 135, 0 }, { 74, -14, -34 }, { 74, 0, 115 } };
+
+	for (u32 r = 0; r < 3; r++) {
+		u32 byte = byte_of_row[r];
+		for (u32 col = 0; col < 3; col++) {
+			s32 want = bt709[byte][plane_of_col[col]]; // out / in, x64.
+			s32 shift = -6 - gain;
+			yuv_coeff[r][col] = shift >= 0 ? want * (1 << shift) : want / (1 << -shift);
+		}
+
+		s32 bias = (-bt709[byte][0] * 16 - (bt709[byte][1] + bt709[byte][2]) * 128) / 64;
+		yuv_coeff[r][3] = offs <= 0 ? bias * (1 << -offs) : bias / (1 << offs);
+	}
+
+	// Check the result on a color.
+	if (!_yuv_probe(yuv_coeff, 125, 90, 200, &pixel))
+		return false;
+
+	s32 luma = 74 * (125 - 16);
+	s32 want[3] = { (luma + 135 * (90 - 128)) / 64, (luma - 14 * (90 - 128) - 34 * (200 - 128)) / 64,
+		(luma + 115 * (200 - 128)) / 64 };
+
+	for (u32 i = 0; i < 3; i++) {
+		s32 expect = MIN(MAX(want[i], 0), 255);
+		s32 got = (pixel >> (i * 8)) & 0xFF;
+		if (got - expect > 8 || expect - got > 8)
+			return false;
+	}
+
+	return true;
+}
+
+static bool _yuv_to_rgb(const u8 *yuv, u32 *rgb)
+{
+	if (!yuv_state)
+		yuv_state = _yuv_calibrate() ? 1 : -1;
+
+	if (yuv_state < 0 || vic_resize_begin())
+		return false;
+
+	int res = vic_yuv_to_rgb((u32)yuv, (u32)yuv + CPU1_U_OFFSET, (u32)yuv + CPU1_V_OFFSET, CPU1_CHROMA_PITCH,
+		(u32)rgb, WP_WIDTH, WP_HEIGHT, yuv_coeff, YUV_R_SHIFT);
+	res |= vic_resize_end();
+
+	return !res;
+}
+
 static void _av1_anim(void *params)
 {
 	u32 now = get_tmr_ms();
+
+	// The frames need VIC to become pictures.
+	if (!gui_vic_ready()) {
+		start_ms = now;
+		return;
+	}
+
 	u32 head = cpu1_decoder_frames();
 	u32 next = play_base + (u64)(now - start_ms) * fps / 1000;
 
 	if (next >= head) {
+		// Keep the schedule, so a late frame is shown as soon as it arrives.
+		// Only give it up when far behind.
+		if (next >= head + 8) {
+			play_base = head - 1;
+			start_ms = now;
+		}
 		next = head - 1;
-		play_base = next;
-		start_ms = now;
 	}
 
 	if (next == play) {
@@ -260,7 +445,13 @@ static void _av1_anim(void *params)
 	u32 prev = play;
 	play = next;
 
-	wp_dsc.data = cpu1_decoder_frame(play);
+	u32 *frame = wp_rgb[wp_back];
+	if (!_yuv_to_rgb(cpu1_decoder_frame(play), frame)) {
+		cpu1_decoder_release(prev);
+		return;
+	}
+	wp_back ^= 1;
+	wp_dsc.data = (u8 *)frame;
 
 	if (!gui_wallpaper_layer(wp_dsc.data) && !_wallpaper_hidden())
 		lv_obj_invalidate(lv_scr_act());
@@ -317,7 +508,13 @@ static void _av1_init()
 
 	wp_av1 = true;
 	play = play_base = 0;
-	_show(cpu1_decoder_frame(0));
+
+	// VIC isn't up yet, so it starts black.
+	wp_rgb[0] = (u32 *)WP_RGB_ADDR;
+	wp_rgb[1] = (u32 *)(WP_RGB_ADDR + WP_WIDTH * WP_HEIGHT * 4);
+	memset(wp_rgb[0], 0, WP_WIDTH * WP_HEIGHT * 4);
+	wp_back = 1;
+	_show((u8 *)wp_rgb[0]);
 
 	start_ms = get_tmr_ms();
 	anim_task = lv_task_create(_av1_anim, 5, LV_TASK_PRIO_MID, NULL);

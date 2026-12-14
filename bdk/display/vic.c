@@ -256,6 +256,26 @@ typedef struct _SlotSurfaceConfig {
 	u64 rsvd3:4;
 } SlotSurfaceConfig;
 
+typedef struct _MatrixStruct {
+	u64 coeff00:20;
+	u64 coeff10:20;
+	u64 coeff20:20;
+	u64 r_shift:4;
+	u64 coeff01:20;
+	u64 coeff11:20;
+	u64 coeff21:20;
+	u64 rsvd0:3;
+	u64 enable:1;
+	u64 coeff02:20;
+	u64 coeff12:20;
+	u64 coeff22:20;
+	u64 rsvd1:4;
+	u64 coeff03:20;
+	u64 coeff13:20;
+	u64 coeff23:20;
+	u64 rsvd2:4;
+} MatrixStruct;
+
 typedef struct _SlotStruct {
 	SlotConfig slot_cfg;
 	SlotSurfaceConfig slot_sfc_cfg;
@@ -679,8 +699,12 @@ int vic_resize_begin()
 	return 0;
 }
 
-int vic_resize(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32 filter)
+// Writes the x, y, w, h part of the destination, as if all of src covered all of it.
+static int _vic_op(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32 filter,
+	u32 x, u32 y, u32 w, u32 h)
 {
+	u32 step_x = (src_w << 16) / dst_w;
+	u32 step_y = (src_h << 16) / dst_h;
 	u32 taps = filter ? FILTER_10TAP : FILTER_BILINEAR;
 
 	memset(&vic_cfg, 0, sizeof(vic_config_t));
@@ -690,8 +714,10 @@ int vic_resize(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32
 	vic_cfg.out_sfc_cfg.OutSurfaceHeight = dst_h - 1;
 	vic_cfg.out_sfc_cfg.OutLumaWidth     = dst_w - 1;
 	vic_cfg.out_sfc_cfg.OutLumaHeight    = dst_h - 1;
-	vic_cfg.out_cfg.TargetRectRight      = dst_w - 1;
-	vic_cfg.out_cfg.TargetRectBottom     = dst_h - 1;
+	vic_cfg.out_cfg.TargetRectLeft       = x;
+	vic_cfg.out_cfg.TargetRectRight      = x + w - 1;
+	vic_cfg.out_cfg.TargetRectTop        = y;
+	vic_cfg.out_cfg.TargetRectBottom     = y + h - 1;
 
 	SlotConfig *slot = &vic_cfg.slots[0].slot_cfg;
 	slot->SlotEnable       = 1;
@@ -702,10 +728,14 @@ int vic_resize(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32
 	slot->FrameFormat      = FORMAT_PROGRESSIVE;
 	slot->FilterLengthX    = taps; // 0 is nearest neighbor.
 	slot->FilterLengthY    = taps;
-	slot->SourceRectRight  = (src_w - 1) << 16;
-	slot->SourceRectBottom = (src_h - 1) << 16;
-	slot->DestRectRight    = dst_w - 1;
-	slot->DestRectBottom   = dst_h - 1;
+	slot->SourceRectLeft   = x * step_x;
+	slot->SourceRectRight  = MAX((s32)((x + w) * step_x) - 0x10000, (s32)(x * step_x));
+	slot->SourceRectTop    = y * step_y;
+	slot->SourceRectBottom = MAX((s32)((y + h) * step_y) - 0x10000, (s32)(y * step_y));
+	slot->DestRectLeft     = x;
+	slot->DestRectRight    = x + w - 1;
+	slot->DestRectTop      = y;
+	slot->DestRectBottom   = y + h - 1;
 
 	SlotSurfaceConfig *sfc = &vic_cfg.slots[0].slot_sfc_cfg;
 	sfc->SlotPixelFormat   = VIC_PIX_FORMAT_X8R8G8B8;
@@ -727,6 +757,85 @@ int vic_resize(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32
 			_vic_write_priv(VIC_SC_FILTER_BASADR, filter >> 8);
 	}
 	_vic_set_buffers(src, 0, dst);
+
+	int res = vic_wait_idle();
+	_vic_write_priv(VIC_FC_COMPOSE, COMPOSE_START);
+	res |= vic_wait_idle();
+
+	return res;
+}
+
+int vic_resize(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32 filter)
+{
+	return _vic_op(src, src_w, src_h, dst, dst_w, dst_h, filter, 0, 0, dst_w, dst_h);
+}
+
+int vic_blit(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32 x, u32 y, u32 w, u32 h)
+{
+	return _vic_op(src, src_w, src_h, dst, dst_w, dst_h, 0, x, y, w, h);
+}
+
+#define VIC_PIX_FORMAT_Y8_U8_V8_N420 72
+#define VIC_CHROMA_LOC_CENTER        1
+
+int vic_yuv_to_rgb(u32 y, u32 u, u32 v, u32 chroma_pitch, u32 dst, u32 width, u32 height,
+	const s32 coeff[3][4], u32 r_shift)
+{
+	memset(&vic_cfg, 0, sizeof(vic_config_t));
+	vic_resize_loaded = false;
+
+	vic_cfg.out_sfc_cfg.OutPixelFormat   = VIC_PIX_FORMAT_X8R8G8B8;
+	vic_cfg.out_sfc_cfg.OutBlkKind       = BLK_KIND_PITCH;
+	vic_cfg.out_sfc_cfg.OutSurfaceWidth  = width - 1;
+	vic_cfg.out_sfc_cfg.OutSurfaceHeight = height - 1;
+	vic_cfg.out_sfc_cfg.OutLumaWidth     = width - 1;
+	vic_cfg.out_sfc_cfg.OutLumaHeight    = height - 1;
+	vic_cfg.out_cfg.TargetRectRight      = width - 1;
+	vic_cfg.out_cfg.TargetRectBottom     = height - 1;
+
+	SlotConfig *slot = &vic_cfg.slots[0].slot_cfg;
+	slot->SlotEnable       = 1;
+	slot->SoftClampLow     = SOFT_CLAMP_MIN;
+	slot->SoftClampHigh    = SOFT_CLAMP_MAX;
+	slot->PlanarAlpha      = ALPHA_1_0;
+	slot->ConstantAlpha    = 1;
+	slot->FrameFormat      = FORMAT_PROGRESSIVE;
+	slot->FilterLengthX    = FILTER_BILINEAR; // For the chroma.
+	slot->FilterLengthY    = FILTER_BILINEAR;
+	slot->SourceRectRight  = (width - 1) << 16;
+	slot->SourceRectBottom = (height - 1) << 16;
+	slot->DestRectRight    = width - 1;
+	slot->DestRectBottom   = height - 1;
+
+	SlotSurfaceConfig *sfc = &vic_cfg.slots[0].slot_sfc_cfg;
+	sfc->SlotPixelFormat     = VIC_PIX_FORMAT_Y8_U8_V8_N420;
+	sfc->SlotChromaLocVert   = VIC_CHROMA_LOC_CENTER;
+	sfc->SlotBlkKind         = BLK_KIND_PITCH;
+	sfc->SlotCacheWidth      = CACHE_WIDTH_64BX4;
+	sfc->SlotSurfaceWidth    = width - 1;
+	sfc->SlotSurfaceHeight   = height - 1;
+	sfc->SlotLumaWidth       = width - 1;
+	sfc->SlotLumaHeight      = height - 1;
+	sfc->SlotChromaWidth     = chroma_pitch - 1;
+	sfc->SlotChromaHeight    = height / 2 - 1;
+
+	MatrixStruct matrix = {0};
+	matrix.enable  = 1;
+	matrix.r_shift = r_shift;
+	matrix.coeff00 = coeff[0][0]; matrix.coeff01 = coeff[0][1]; matrix.coeff02 = coeff[0][2]; matrix.coeff03 = coeff[0][3];
+	matrix.coeff10 = coeff[1][0]; matrix.coeff11 = coeff[1][1]; matrix.coeff12 = coeff[1][2]; matrix.coeff13 = coeff[1][3];
+	matrix.coeff20 = coeff[2][0]; matrix.coeff21 = coeff[2][1]; matrix.coeff22 = coeff[2][2]; matrix.coeff23 = coeff[2][3];
+	memcpy(vic_cfg.slots[0].colorMatrixStruct, &matrix, sizeof(matrix));
+
+	_vic_load_config(0xFFFFFFF0);
+
+	// Unused surface registers must hold something sane, VIC can hang otherwise.
+	for (u32 reg = VIC_SC_SFC0_BASE_LUMA(0); reg <= VIC_SC_SFC0_BASE_LUMA(0) + 0x3C; reg += 4)
+		_vic_write_priv(reg, y >> 8);
+	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0) + 4, u >> 8);
+	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0) + 8, v >> 8);
+	_vic_write_priv(VIC_BL_TARGET_BASADR, dst >> 8);
+	_vic_write_priv(VIC_BL_CONFIG, SLOTMASK(0x1F) | PROCESS_CFG_STRUCT_TRIGGER | SUBPARTITION_MODE);
 
 	int res = vic_wait_idle();
 	_vic_write_priv(VIC_FC_COMPOSE, COMPOSE_START);

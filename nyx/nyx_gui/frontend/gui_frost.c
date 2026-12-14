@@ -26,22 +26,18 @@
 #include "gui_frost.h"
 
 /*
- * The blur works on a copy of the picture shrunk by FS_SCALE. Pixels are
- * 32 bits and every operation treats them as four independent bytes, so the
- * alpha of the popup copies is blurred with the colors. Blurring is a 1-2-1
- * filter, horizontal then vertical. Growing it back to full size is a bilinear
- * filter whose weights repeat every FS_SCALE pixels.
+ * Frosted glass. VIC draws the blurred wallpaper itself, under the UI: the CPU
+ * only leaves the frosted parts see-through, with their tint.
+ *
+ * Popups also blur the UI under them. That runs on the CPU, on a copy shrunk by
+ * FS_SCALE, and only when a popup is redrawn.
  */
 #define FS_SCALE 2
 #define FS_W     (1280 / FS_SCALE)
 #define FS_H     (720 / FS_SCALE)
 #define FS_PAD   8
 
-// Wallpaper blur. The images are too big for the 8 MiB of the CPU0 image, so
-// they come from the heap.
-static u32 *fs_blur;
 static u32 *fs_tmp;
-static bool fs_valid;
 
 // Several popups can be open at once, each keeps a blur of what is under it.
 #define CT_SLOTS 3
@@ -59,21 +55,16 @@ static ct_slot_t *ct;
 static u32 ct_next;
 
 // Scratch rows.
-static u32 sp_w[FS_W + FS_PAD];
 static u32 sp_c[FS_W + FS_PAD];
-static u32 up_w[FS_W * FS_SCALE + 2 * FS_SCALE + FS_PAD];
 static u32 up_c[FS_W * FS_SCALE + 2 * FS_SCALE + FS_PAD];
 static u32 line[FS_W + 8 * FS_PAD];
 
 static u32 fs_strength;
 
-// See the backdrop below.
-static bool fs_backdrop;
-static u32 fs_bd_frame;
-static u32 fs_bd_addr, fs_bd_w, fs_bd_h;
-static u32 fs_last;
+// VIC draws the frost. Off without a wallpaper layer.
+static bool fs_active;
 
-// VIC blur state: 0 not tried yet, 1 works, -1 failed.
+// VIC state: 0 not tried yet, 1 works, -1 failed.
 static s32 fs_vic;
 
 // Two tables, one with a gain just below 1 and one just above.
@@ -281,19 +272,6 @@ static inline void _groups(s32 xs, s32 xe, s32 *m0, u32 *groups, s32 *skip)
 	*skip = xs - (2 * *m0 + 1);
 }
 
-static void _store(lv_color_t *dst, const u32 *src, u32 count)
-{
-	uint32x4_t alpha = vdupq_n_u32(0xFF000000);
-	u32 i = 0;
-
-	for (; i + 4 <= count; i += 4)
-		vst1q_u8((u8 *)(dst + i), vreinterpretq_u8_u32(vorrq_u32(vreinterpretq_u32_u8(vld1q_u8((const u8 *)(src + i))), alpha)));
-	for (; i < count; i++)
-		dst[i].full = src[i] | 0xFF000000;
-}
-
-static bool _see_through(void);
-
 // Premultiplied to straight alpha, for pixels that VIC blends.
 static void _store_straight(lv_color_t *dst, const u32 *src, u32 count)
 {
@@ -400,16 +378,16 @@ static bool _content_capture(const lv_area_t *coords, lv_vdb_t *vdb, ct_slot_t *
 
 static bool _see_through(void)
 {
-	return fs_backdrop && gui_wallpaper_frame();
+	return fs_active && gui_wallpaper_frame();
 }
 
-static void _fill_wallpaper(const lv_area_t *coords, const lv_area_t *mask, uint16_t radius)
+// VIC shows the blur where a panel is, so it's cleared here.
+static void _fill_hole(const lv_area_t *coords, const lv_area_t *mask, uint16_t radius)
 {
 	lv_area_t area;
 	lv_vdb_t *vdb;
-	bool hole = _see_through();
 
-	if ((!fs_valid && !hole) || !_clip(coords, mask, &area, &vdb))
+	if (!_clip(coords, mask, &area, &vdb))
 		return;
 
 	lv_coord_t vw = lv_area_get_width(&vdb->area);
@@ -418,30 +396,12 @@ static void _fill_wallpaper(const lv_area_t *coords, const lv_area_t *mask, uint
 	{
 		lv_coord_t xs, xe;
 		_span(coords, radius, y, &area, &xs, &xe);
-		if (xe < xs)
-			continue;
-
-		// VIC shows the blur there.
-		if (hole)
-		{
+		if (xe >= xs)
 			memset(vdb->buf + (u32)(y - vdb->area.y1) * vw + (xs - vdb->area.x1), 0, (xe - xs + 1) * sizeof(lv_color_t));
-			continue;
-		}
-
-		s32 m0, skip;
-		u32 groups;
-		_groups(xs, xe, &m0, &groups, &skip);
-
-		u32 v0, v1, wy;
-		_axis(y, FS_H, &v0, &v1, &wy);
-		_prep(sp_w, fs_blur + v0 * FS_W, fs_blur + v1 * FS_W, wy, FS_W, m0, m0 + 4 * groups);
-		_up(up_w, sp_w, m0, groups);
-
-		_store(vdb->buf + (u32)(y - vdb->area.y1) * vw + (xs - vdb->area.x1), up_w + skip, xe - xs + 1);
 	}
 }
 
-// Blurred content under the popup, over the live blurred wallpaper where it is see-through.
+// Blurred content under the popup. Where it is see-through, VIC's blur shows.
 static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16_t radius)
 {
 	lv_area_t area;
@@ -460,7 +420,7 @@ static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16
 	{
 		if (!slot)
 		{
-			_fill_wallpaper(coords, mask, radius);
+			_fill_hole(coords, mask, radius);
 			return;
 		}
 	}
@@ -489,107 +449,19 @@ static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16
 		_prep(sp_c, slot->px + c0 * sw, slot->px + c1 * sw, cy, sw, mc, mc + 4 * groups_c);
 		_up(up_c, sp_c, mc, groups_c);
 
-		u32 count = xe - xs + 1;
-		lv_color_t *dst = vdb->buf + (u32)(y - vdb->area.y1) * vw + (xs - vdb->area.x1);
-
-		if (_see_through())
-		{
-			_store_straight(dst, up_c + skip_c, count);
-			continue;
-		}
-
-		if (!fs_valid)
-		{
-			_store(dst, up_c + skip_c, count);
-			continue;
-		}
-
-		s32 mw, skip_w;
-		u32 groups_w;
-		_groups(xs, xe, &mw, &groups_w, &skip_w);
-
-		u32 v0, v1, wy;
-		_axis(y, FS_H, &v0, &v1, &wy);
-		_prep(sp_w, fs_blur + v0 * FS_W, fs_blur + v1 * FS_W, wy, FS_W, mw, mw + 4 * groups_w);
-		_up(up_w, sp_w, mw, groups_w);
-
-		// Popup color plus wallpaper through the part that is see-through.
-		static const u8 pick[8] = { 3, 3, 3, 3, 7, 7, 7, 7 };
-		uint8x8_t idx = vld1_u8(pick);
-		uint8x8_t full = vdup_n_u8(255);
-		uint32x4_t alpha = vdupq_n_u32(0xFF000000);
-		const u32 *pc = up_c + skip_c, *pw = up_w + skip_w;
-		u32 i = 0;
-
-		for (; i + 4 <= count; i += 4)
-		{
-			uint8x16_t c = vld1q_u8((const u8 *)(pc + i));
-			uint8x16_t w = vld1q_u8((const u8 *)(pw + i));
-			uint8x8_t inv_lo = vsub_u8(full, vtbl1_u8(vget_low_u8(c), idx));
-			uint8x8_t inv_hi = vsub_u8(full, vtbl1_u8(vget_high_u8(c), idx));
-			uint8x8_t lo = vqadd_u8(vget_low_u8(c), vrshrn_n_u16(vmull_u8(vget_low_u8(w), inv_lo), 8));
-			uint8x8_t hi = vqadd_u8(vget_high_u8(c), vrshrn_n_u16(vmull_u8(vget_high_u8(w), inv_hi), 8));
-			vst1q_u8((u8 *)(dst + i), vreinterpretq_u8_u32(vorrq_u32(vreinterpretq_u32_u8(vcombine_u8(lo, hi)), alpha)));
-		}
-		for (; i < count; i++)
-		{
-			u32 c = pc[i], w = pw[i];
-			u32 inv = 255 - (c >> 24);
-			u32 rb = (c & 0x00FF00FF) + ((((w & 0x00FF00FF) * inv + 0x00800080) >> 8) & 0x00FF00FF);
-			u32 g  = (c & 0x0000FF00) + ((((w & 0x0000FF00) * inv + 0x00008000) >> 8) & 0x0000FF00);
-			dst[i].full = 0xFF000000 | (rb & 0x00FF00FF) | (g & 0x0000FF00);
-		}
+		_store_straight(vdb->buf + (u32)(y - vdb->area.y1) * vw + (xs - vdb->area.x1), up_c + skip_c, xe - xs + 1);
 	}
 }
 
 static void _fill(const lv_area_t *coords, const lv_area_t *mask, uint16_t radius, uint8_t mode)
 {
+	if (!_see_through())
+		return;
+
 	if (mode == 2)
 		_fill_content(coords, mask, radius);
 	else
-		_fill_wallpaper(coords, mask, radius);
-}
-
-#define FS_REFRESH_MS 1
-
-static lv_task_t *fs_task;
-
-static void _tick(void *unused);
-
-void gui_frost_set_strength(u32 strength)
-{
-	fs_strength = MIN(strength, 10);
-	fs_last = 0;
-	fs_bd_frame = 0;
-	if (fs_strength && !fs_blur)
-	{
-		fs_blur = (u32 *)malloc((FS_W * FS_H + FS_PAD) * sizeof(u32));
-		fs_tmp  = (u32 *)malloc((FS_W * FS_H + FS_PAD) * sizeof(u32));
-		ct      = (ct_slot_t *)calloc(CT_SLOTS, sizeof(ct_slot_t));
-	}
-
-	// Without the buffers there is no frost.
-	if (!fs_blur || !fs_tmp || !ct)
-	{
-		fs_strength = 0;
-		return;
-	}
-
-	for (u32 i = 0; i < CT_SLOTS; i++)
-		ct[i].valid = false;
-
-	extern void (*lv_draw_frost_cb)(const lv_area_t *, const lv_area_t *, uint16_t, uint8_t);
-	lv_draw_frost_cb = _fill;
-
-	if (!fs_strength)
-		fs_valid = fs_backdrop = false;
-	else if (!fs_task)
-		fs_task = lv_task_create(_tick, FS_REFRESH_MS, LV_TASK_PRIO_LOW, NULL);
-}
-
-u8 gui_frost_tint_opa(void)
-{
-	return 25 + fs_strength * 20;
+		_fill_hole(coords, mask, radius);
 }
 
 // Every entry the same, so it doesn't matter which one VIC picks.
@@ -681,14 +553,64 @@ static int _vic_passes(u32 *cur, u32 w, u32 h, u32 passes, u32 *gain)
 	return res;
 }
 
-/* Shrinks and blurs a frame with VIC. Returns the address of the result and
- * its size, or 0. With 'full' the result is always FS_W x FS_H. */
-static u32 _vic_blur(u32 frame, bool full, u32 *out_w, u32 *out_h)
-{
-	if (!fs_vic)
-		fs_vic = _vic_calibrate() ? 1 : -1;
+// The frosted areas on screen.
+#define FS_RECTS 32
 
-	if (fs_vic < 0 || vic_resize_begin())
+static lv_area_t fs_rects[FS_RECTS];
+static u32 fs_rect_count;
+static bool fs_covered; // One of them is the whole screen.
+
+static void _collect(lv_obj_t *parent, const lv_area_t *clip)
+{
+	lv_obj_t *obj = NULL;
+
+	while ((obj = lv_obj_get_child(parent, obj)))
+	{
+		if (lv_obj_get_hidden(obj) || lv_obj_get_opa_scale(obj) < LV_OPA_MIN)
+			continue;
+
+		lv_area_t coords, area;
+		lv_obj_get_coords(obj, &coords);
+		if (!lv_area_intersect(&area, &coords, clip))
+			continue;
+
+		lv_style_t *style = lv_obj_get_style(obj);
+		if (!style || !style->frost)
+		{
+			_collect(obj, &area);
+			continue;
+		}
+
+		// What is inside a frosted object is covered by it.
+		bool inside = false;
+		for (u32 i = 0; i < fs_rect_count && !inside; i++)
+			inside = area.x1 >= fs_rects[i].x1 && area.y1 >= fs_rects[i].y1 &&
+					 area.x2 <= fs_rects[i].x2 && area.y2 <= fs_rects[i].y2;
+
+		if (!inside && fs_rect_count < FS_RECTS)
+			fs_rects[fs_rect_count++] = area;
+
+		if (area.x1 <= 0 && area.y1 <= 0 && area.x2 >= 1279 && area.y2 >= 719)
+			fs_covered = true;
+	}
+}
+
+static void _collect_rects(void)
+{
+	static const lv_area_t screen = { 0, 0, 1279, 719 };
+
+	fs_rect_count = 0;
+	fs_covered = false;
+	_collect(lv_scr_act(), &screen);
+	_collect(lv_layer_top(), &screen);
+}
+
+/* Shrinks and blurs a frame with VIC. Unless the whole screen is frosted, it
+ * then pastes the blur into a copy of the frame where the frosted areas are.
+ * Returns the layer to show and its size, or 0. */
+static u32 _vic_render(u32 frame, u32 *out_w, u32 *out_h)
+{
+	if (vic_resize_begin())
 		return 0;
 
 	u32 passes = fs_levels[fs_strength][0], low_passes = fs_levels[fs_strength][1];
@@ -709,13 +631,31 @@ static u32 _vic_blur(u32 frame, bool full, u32 *out_w, u32 *out_h)
 		if (!res)
 			res = _vic_passes(&cur, w, h, low_passes, &gain);
 
-		if (!res && (full || fs_strength == 1))
+		if (!res && fs_strength == 1)
 		{
 			res = vic_resize(fs_buf[cur], w, h, fs_buf[cur ^ 1], FS_W, FS_H, 0);
 			cur ^= 1;
 			w = FS_W;
 			h = FS_H;
 		}
+	}
+
+	u32 out = fs_buf[cur];
+
+	if (!res && !fs_covered)
+	{
+		res = vic_resize(frame, 1280, 720, WP_BACKDROP_ADDR, 1280, 720, 0);
+
+		for (u32 i = 0; i < fs_rect_count && !res; i++)
+		{
+			const lv_area_t *a = &fs_rects[i];
+			res = vic_blit(out, w, h, WP_BACKDROP_ADDR, 1280, 720,
+				a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a));
+		}
+
+		out = WP_BACKDROP_ADDR;
+		w = 1280;
+		h = 720;
 	}
 
 	res |= vic_resize_end();
@@ -726,72 +666,50 @@ static u32 _vic_blur(u32 frame, bool full, u32 *out_w, u32 *out_h)
 	*out_w = w;
 	*out_h = h;
 
-	return fs_buf[cur];
+	return out;
 }
 
-/*
- * Backdrop: while a frosted object covers the screen, VIC composites the
- * blurred wallpaper under the UI itself. The UI only keeps the tint, so nothing
- * has to be redrawn when the wallpaper moves.
- */
-static bool _covered(void)
-{
-	lv_obj_t *scr = lv_scr_act();
-	lv_obj_t *obj = NULL;
-
-	while ((obj = lv_obj_get_child(scr, obj)))
-	{
-		lv_style_t *style = lv_obj_get_style(obj);
-		if (!style || style->frost != 1 || lv_obj_get_hidden(obj))
-			continue;
-
-		lv_area_t a;
-		lv_obj_get_coords(obj, &a);
-		if (a.x1 <= 0 && a.y1 <= 0 && a.x2 >= 1279 && a.y2 >= 719)
-			return true;
-	}
-
-	return false;
-}
-
-// TEMPORARY: time spent on backdrop blurs since it was last asked for.
-static u32 fs_time_us, fs_time_count;
-
-u32 gui_frost_blur_us(void)
-{
-	u32 us = fs_time_count ? fs_time_us / fs_time_count : 0;
-	fs_time_us = fs_time_count = 0;
-
-	return us;
-}
+// What the current layer was made from.
+static u32 fs_done_frame, fs_done_key, fs_done_addr, fs_done_w, fs_done_h;
 
 u32 gui_frost_backdrop(u32 frame, u32 *width, u32 *height)
 {
-	if (!frame || !fs_strength || !fs_backdrop || !_covered())
+	if (!frame || !_see_through())
 		return frame;
 
-	if (frame != fs_bd_frame)
+	_collect_rects();
+	if (!fs_rect_count)
+		return frame;
+
+	u32 key = fs_covered ? 1 : fs_rect_count << 1;
+	if (!fs_covered)
+		for (u32 i = 0; i < fs_rect_count; i++)
+			key = key * 31 + ((fs_rects[i].x1 << 16) ^ fs_rects[i].y1) * 7 + ((fs_rects[i].x2 << 16) ^ fs_rects[i].y2);
+
+	if (frame != fs_done_frame || key != fs_done_key)
 	{
-		u32 start = get_tmr_us(); // TEMPORARY timing.
-		fs_bd_addr = _vic_blur(frame, false, &fs_bd_w, &fs_bd_h);
-		fs_time_us += get_tmr_us() - start;
-		fs_time_count++;
-		if (!fs_bd_addr)
+		fs_done_addr = _vic_render(frame, &fs_done_w, &fs_done_h);
+
+		if (!fs_done_addr)
+		{
+			fs_done_frame = 0;
 			return frame;
-		fs_bd_frame = frame;
+		}
+
+		fs_done_frame = frame;
+		fs_done_key = key;
 	}
 
-	*width = fs_bd_w;
-	*height = fs_bd_h;
+	*width = fs_done_w;
+	*height = fs_done_h;
 
-	return fs_bd_addr;
+	return fs_done_addr;
 }
 
-static void _backdrop_set(bool on)
+static void _set_active(bool on)
 {
-	fs_backdrop = on;
-	fs_bd_frame = 0;
-	fs_last = 0;
+	fs_active = on;
+	fs_done_frame = 0;
 
 	for (u32 i = 0; i < CT_SLOTS; i++)
 		ct[i].valid = false;
@@ -801,46 +719,59 @@ static void _backdrop_set(bool on)
 
 void gui_frost_backdrop_off(void)
 {
-	if (!fs_backdrop)
-		return;
-
-	// What is drawn without the layer needs a blur of its own again.
-	gui_frost_capture(gui_wallpaper_frame());
-	_backdrop_set(false);
+	if (fs_active)
+		_set_active(false);
 }
 
-bool gui_frost_capture(u32 frame)
+bool gui_frost_ready(void)
 {
-	if (!frame || !fs_strength)
-		return false;
-
-	// The buffers of the backdrop get overwritten.
-	fs_bd_frame = 0;
-
-	u32 w, h;
-	u32 small = _vic_blur(frame, true, &w, &h);
-	if (!small)
-		return false;
-
-	memcpy(fs_blur, (const void *)small, FS_W * FS_H * sizeof(u32));
-	fs_valid = true;
-
-	return true;
+	return fs_strength && fs_vic >= 0 && gui_wallpaper_frame();
 }
 
 static void _tick(void *unused)
 {
-	u32 frame = gui_wallpaper_frame();
+	bool on = fs_strength && gui_wallpaper_frame();
 
-	bool backdrop = fs_strength && frame && _covered();
-	if (backdrop != fs_backdrop)
-		_backdrop_set(backdrop);
+	if (on && !fs_vic)
+		fs_vic = _vic_calibrate() ? 1 : -1;
 
-	// The backdrop follows the wallpaper in the display path. Otherwise redraw
-	// with every new wallpaper frame.
-	if (!fs_backdrop && fs_strength && frame && frame != fs_last && gui_frost_capture(frame))
+	on = on && fs_vic > 0;
+	if (on != fs_active)
+		_set_active(on);
+}
+
+void gui_frost_set_strength(u32 strength)
+{
+	fs_strength = MIN(strength, 10);
+	fs_done_frame = 0;
+
+	if (fs_strength && !fs_tmp)
 	{
-		fs_last = frame;
-		lv_obj_invalidate(lv_scr_act());
+		fs_tmp = (u32 *)malloc((FS_W * FS_H + FS_PAD) * sizeof(u32));
+		ct     = (ct_slot_t *)calloc(CT_SLOTS, sizeof(ct_slot_t));
 	}
+
+	// Without the buffers there is no frost.
+	if (!fs_tmp || !ct)
+	{
+		fs_strength = 0;
+		return;
+	}
+
+	for (u32 i = 0; i < CT_SLOTS; i++)
+		ct[i].valid = false;
+
+	extern void (*lv_draw_frost_cb)(const lv_area_t *, const lv_area_t *, uint16_t, uint8_t);
+	lv_draw_frost_cb = _fill;
+
+	static lv_task_t *task;
+	if (!fs_strength)
+		fs_active = false;
+	else if (!task)
+		task = lv_task_create(_tick, 1, LV_TASK_PRIO_LOW, NULL);
+}
+
+u8 gui_frost_tint_opa(void)
+{
+	return 25 + fs_strength * 20;
 }

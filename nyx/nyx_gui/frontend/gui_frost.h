@@ -20,18 +20,13 @@
 #include <bdk.h>
 #include <libs/lvgl/lvgl.h>
 
-/* Takes a blurred copy of a wallpaper frame (1280x720 ARGB) for frosted
- * panels to draw. Returns false if there is no frame. */
-bool gui_frost_capture(u32 frame);
+/* True if a panel made now can be frosted: it's on, and there is a wallpaper
+ * layer for VIC to blur. */
+bool gui_frost_ready(void);
 
 /* For the display path: the layer to composite under the UI instead of the
- * wallpaper 'frame'. While a frosted object covers the screen that is a blur
- * of it, and its size is stored. Otherwise it's the frame itself. */
+ * wallpaper 'frame', with blur where the UI is frosted. Stores its size. */
 u32 gui_frost_backdrop(u32 frame, u32 *width, u32 *height);
-
-/* TEMPORARY: average time of one backdrop blur since the last call, 0 if there
- * was none. */
-u32 gui_frost_blur_us(void);
 
 /* Before the wallpaper layer goes away. */
 void gui_frost_backdrop_off(void);

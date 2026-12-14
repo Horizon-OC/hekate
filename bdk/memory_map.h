@@ -65,8 +65,10 @@
 #define RAM_DISK_ADDR 0x95000000
 #define  RAM_DISK_SZ  0x50000000 // 1280MB.
 
-// Animated wallpaper frames. The AV1 decoder uses four, up to 0xF7E10000.
+// Animated wallpaper frames. The AV1 decoder fills six YUV ones, up to
+// 0xF7870000, and VIC converts them into the two RGB ones.
 #define WP_FRAMES_ADDR 0xF7000000
+#define WP_RGB_ADDR    0xF7880000 // Up to 0xF7F88000.
 
 // HDA rings
 #define HDA_RING_ADDR 0xF8000000
@@ -77,6 +79,9 @@
 
 // VIC filter coefficient tables.
 #define VIC_FILTER_ADDR 0xF8300000
+
+// Wallpaper with blurred parts, composited under the UI. 0x384000.
+#define WP_BACKDROP_ADDR 0xF8400000
 
 // Animated wallpaper. Shares the RAM disk, so only one of the two is in use.
 #define WP_ARENA_ADDR  0x96000000 // AV1 decoder memory.

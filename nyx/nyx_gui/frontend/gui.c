@@ -439,6 +439,11 @@ void gui_frost_apply_styles(void)
 		lv_obj_invalidate(lv_scr_act());
 }
 
+bool gui_vic_ready(void)
+{
+	return disp_init_done;
+}
+
 u32 gui_wallpaper_frame(void)
 {
 	return wp_layer;
@@ -1143,7 +1148,7 @@ lv_obj_t *nyx_create_standard_window(const char *win_title, lv_action_t close_ac
 	win_bg_style.body.grad_color = win_bg_style.body.main_color;
 
 	// Frosted glass: tint over a blurred copy of the wallpaper.
-	win_bg_style.frost = n_cfg.frosted_glass && gui_frost_capture(wp_layer);
+	win_bg_style.frost = n_cfg.frosted_glass && gui_frost_ready();
 	if (win_bg_style.frost)
 		win_bg_style.body.opa = gui_frost_tint_opa();
 
@@ -1785,17 +1790,6 @@ static void _update_fps(void *params)
 		s_printf(label, " %2d FPS", fps);
 		lv_label_set_text(status_bar.fps, label);
 		lv_obj_realign(status_bar.fps);
-
-		// TEMPORARY: frost timing in the middle of the screen.
-		static lv_obj_t *timing_lbl;
-		if (!timing_lbl)
-			timing_lbl = lv_label_create(lv_layer_top(), NULL);
-
-		char timing[64];
-		u32 blur = gui_frost_blur_us();
-		s_printf(timing, "TEMP: %d FPS, blur %d.%02d ms", fps, blur / 1000, blur % 1000 / 10);
-		lv_label_set_text(timing_lbl, timing);
-		lv_obj_align(timing_lbl, NULL, LV_ALIGN_CENTER, 0, 0);
 	}
 
 	fps_last_ms = now_ms;
@@ -1973,7 +1967,7 @@ static lv_obj_t *create_window_launch(const char *win_title)
 	else
 	{
 		// Frosted glass, same as the other windows.
-		win_bg_style.frost = n_cfg.frosted_glass && gui_frost_capture(wp_layer);
+		win_bg_style.frost = n_cfg.frosted_glass && gui_frost_ready();
 		if (win_bg_style.frost)
 			win_bg_style.body.opa = gui_frost_tint_opa();
 	}

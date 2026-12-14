@@ -21,8 +21,12 @@
 
 #define CPU1_FRAME_W     1280
 #define CPU1_FRAME_H     720
-#define CPU1_FRAME_SZ    (CPU1_FRAME_W * CPU1_FRAME_H * 4)
-#define CPU1_FRAME_SLOTS 4
+// Frames are planar YUV 4:2:0, laid out the way VIC wants them.
+#define CPU1_CHROMA_PITCH 768 // Pitches are multiples of 256.
+#define CPU1_U_OFFSET     (CPU1_FRAME_W * CPU1_FRAME_H)
+#define CPU1_V_OFFSET     (CPU1_U_OFFSET + CPU1_CHROMA_PITCH * CPU1_FRAME_H / 2)
+#define CPU1_FRAME_SZ     (CPU1_V_OFFSET + CPU1_CHROMA_PITCH * CPU1_FRAME_H / 2)
+#define CPU1_FRAME_SLOTS  6
 
 bool cpu1_decoder_start(const u8 *ivf, u32 size);
 

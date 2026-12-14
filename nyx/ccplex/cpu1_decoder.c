@@ -279,39 +279,32 @@ void nyxdec_wait()
 	_wfe();
 }
 
-static void _convert(const Dav1dPicture *pic, u8 *out)
+static void _copy_row(u8 *dst, const u8 *src, u32 bytes)
+{
+	for (u32 x = 0; x < bytes; x += 64)
+	{
+		uint8x16x4_t v;
+		v.val[0] = vld1q_u8(src + x);
+		v.val[1] = vld1q_u8(src + x + 16);
+		v.val[2] = vld1q_u8(src + x + 32);
+		v.val[3] = vld1q_u8(src + x + 48);
+		vst1q_u8(dst + x, v.val[0]);
+		vst1q_u8(dst + x + 16, v.val[1]);
+		vst1q_u8(dst + x + 32, v.val[2]);
+		vst1q_u8(dst + x + 48, v.val[3]);
+	}
+}
+
+// Copies the planes out as they are. VIC converts them to RGB.
+static void _store_frame(const Dav1dPicture *pic, u8 *out)
 {
 	for (u32 row = 0; row < CPU1_FRAME_H; row++)
+		_copy_row(out + row * CPU1_FRAME_W, (const u8 *)pic->data[0] + row * pic->stride[0], CPU1_FRAME_W);
+
+	for (u32 row = 0; row < CPU1_FRAME_H / 2; row++)
 	{
-		const u8 *y_src = (const u8 *)pic->data[0] + row * pic->stride[0];
-		const u8 *u_src = (const u8 *)pic->data[1] + (row / 2) * pic->stride[1];
-		const u8 *v_src = (const u8 *)pic->data[2] + (row / 2) * pic->stride[1];
-		u8 *dst = out + row * CPU1_FRAME_W * 4;
-
-		for (u32 x = 0; x < CPU1_FRAME_W; x += 16, dst += 64)
-		{
-			uint8x16_t y = vld1q_u8(y_src + x);
-			int16x8_t u = vreinterpretq_s16_u16(vsubl_u8(vld1_u8(u_src + x / 2), vdup_n_u8(128)));
-			int16x8_t v = vreinterpretq_s16_u16(vsubl_u8(vld1_u8(v_src + x / 2), vdup_n_u8(128)));
-
-			int16x8x2_t r_c = vzipq_s16(vmulq_n_s16(v, 115), vmulq_n_s16(v, 115));
-			int16x8_t g_uv = vmlaq_n_s16(vmulq_n_s16(u, -14), v, -34);
-			int16x8x2_t g_c = vzipq_s16(g_uv, g_uv);
-			int16x8x2_t b_c = vzipq_s16(vmulq_n_s16(u, 135), vmulq_n_s16(u, 135));
-
-			for (u32 half = 0; half < 2; half++)
-			{
-				uint8x8_t y8 = half ? vget_high_u8(y) : vget_low_u8(y);
-				int16x8_t luma = vmulq_n_s16(vreinterpretq_s16_u16(vsubl_u8(y8, vdup_n_u8(16))), 74);
-
-				uint8x8x4_t px;
-				px.val[0] = vqshrun_n_s16(vqaddq_s16(luma, b_c.val[half]), 6);
-				px.val[1] = vqshrun_n_s16(vqaddq_s16(luma, g_c.val[half]), 6);
-				px.val[2] = vqshrun_n_s16(vqaddq_s16(luma, r_c.val[half]), 6);
-				px.val[3] = vdup_n_u8(0xFF);
-				vst4_u8(dst + half * 32, px);
-			}
-		}
+		_copy_row(out + CPU1_U_OFFSET + row * CPU1_CHROMA_PITCH, (const u8 *)pic->data[1] + row * pic->stride[1], CPU1_FRAME_W / 2);
+		_copy_row(out + CPU1_V_OFFSET + row * CPU1_CHROMA_PITCH, (const u8 *)pic->data[2] + row * pic->stride[1], CPU1_FRAME_W / 2);
 	}
 }
 
@@ -387,7 +380,7 @@ static void _decode()
 			bool usable = pic.p.w == CPU1_FRAME_W && pic.p.h == CPU1_FRAME_H &&
 						  pic.p.bpc == 8 && pic.p.layout == DAV1D_PIXEL_LAYOUT_I420;
 			if (usable)
-				_convert(&pic, _slot(cpu1.head));
+				_store_frame(&pic, _slot(cpu1.head));
 			dav1d_picture_unref(&pic);
 			if (!usable)
 				break;
