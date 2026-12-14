@@ -26,6 +26,10 @@
 #include <soc/t210.h>
 #include <utils/types.h>
 
+#ifdef NYX_CPU0_IMAGE
+void cpu0_dcache_clean(u32 start, u32 len);
+#endif
+
 /* VIC Private registers */
 #define PVIC_FALCON_PA_OFFSET 0x1000
 #define PVIC_FALCON_ADDR      0x10AC
@@ -393,6 +397,8 @@ int vic_wait_idle()
 
 static bool vic_layered;
 static u32 vic_dst_buf;
+static u32 vic_ui_buf;
+static u32 vic_bg_buf;
 
 #define BLEND_ALPHA_K1(n)        ((u64)(n) << 0)
 #define BLEND_SRC_FACT_C(n)      ((u64)(n) << 32)
@@ -416,8 +422,12 @@ static void _vic_parse_config()
 
 static void _vic_load_config(u32 slot_map)
 {
-	// Flush data.
+	// VIC reads the config from DRAM.
+#ifdef NYX_CPU0_IMAGE
+	cpu0_dcache_clean((u32)&vic_cfg, sizeof(vic_config_t));
+#else
 	bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+#endif
 
 	_vic_parse_config();
 
@@ -540,6 +550,8 @@ void vic_set_surface(const vic_surface_t *sfc)
 
 	vic_layered  = false;
 	vic_dst_buf  = dst_buf;
+	vic_ui_buf   = src_buf;
+	vic_bg_buf   = 0;
 	vic_cfg.slots[1].slot_cfg.SlotEnable = 0;
 
 	_vic_load_config(0xFFFFFFF0);
@@ -594,11 +606,87 @@ void vic_set_sources(u32 ui_buf, u32 bg_buf)
 		_vic_write_priv(VIC_BL_TARGET_BASADR, vic_dst_buf >> 8);
 	}
 
+	vic_ui_buf = ui_buf;
+	vic_bg_buf = bg_buf;
+
 	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0), ui_buf >> 8);
 	if (layered)
 		_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(1), bg_buf >> 8);
 	_vic_write_priv(VIC_BL_CONFIG, SLOTMASK(0x1F) | PROCESS_CFG_STRUCT_TRIGGER | SUBPARTITION_MODE);
 	vic_wait_idle();
+}
+
+// Points VIC at the buffers of a loaded config.
+static void _vic_set_buffers(u32 src0, u32 src1, u32 dst)
+{
+	// Registers 0x14304 - 0x1433C can hang VIC if left as they power up.
+	if (src1)
+		for (u32 reg = VIC_SC_SFC0_BASE_LUMA(0) + 4; reg <= VIC_SC_SFC0_BASE_LUMA(0) + 0x3C; reg += 4)
+			_vic_write_priv(reg, src0 >> 8);
+
+	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0), src0 >> 8);
+	if (src1)
+		_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(1), src1 >> 8);
+	_vic_write_priv(VIC_BL_TARGET_BASADR, dst >> 8);
+	_vic_write_priv(VIC_BL_CONFIG, SLOTMASK(0x1F) | PROCESS_CFG_STRUCT_TRIGGER | SUBPARTITION_MODE);
+}
+
+/* Resize of a 32 bit pitch surface, between compositions. The
+ * composing setup is put back afterwards. Buffers must be 256 byte aligned
+ * and not cached by the caller. */
+int vic_scale(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h)
+{
+	static vic_config_t saved;
+
+	if (vic_wait_idle())
+		return 1;
+
+	memcpy(&saved, &vic_cfg, sizeof(vic_config_t));
+	memset(&vic_cfg, 0, sizeof(vic_config_t));
+
+	vic_cfg.out_sfc_cfg.OutPixelFormat   = VIC_PIX_FORMAT_X8R8G8B8;
+	vic_cfg.out_sfc_cfg.OutBlkKind       = BLK_KIND_PITCH;
+	vic_cfg.out_sfc_cfg.OutSurfaceWidth  = dst_w - 1;
+	vic_cfg.out_sfc_cfg.OutSurfaceHeight = dst_h - 1;
+	vic_cfg.out_sfc_cfg.OutLumaWidth     = dst_w - 1;
+	vic_cfg.out_sfc_cfg.OutLumaHeight    = dst_h - 1;
+	vic_cfg.out_cfg.TargetRectRight      = dst_w - 1;
+	vic_cfg.out_cfg.TargetRectBottom     = dst_h - 1;
+
+	SlotConfig *slot = &vic_cfg.slots[0].slot_cfg;
+	slot->SlotEnable       = 1;
+	slot->SoftClampLow     = SOFT_CLAMP_MIN;
+	slot->SoftClampHigh    = SOFT_CLAMP_MAX;
+	slot->PlanarAlpha      = ALPHA_1_0;
+	slot->ConstantAlpha    = 1;
+	slot->FrameFormat      = FORMAT_PROGRESSIVE;
+	slot->SourceRectRight  = (src_w - 1) << 16;
+	slot->SourceRectBottom = (src_h - 1) << 16;
+	slot->DestRectRight    = dst_w - 1;
+	slot->DestRectBottom   = dst_h - 1;
+
+	SlotSurfaceConfig *sfc = &vic_cfg.slots[0].slot_sfc_cfg;
+	sfc->SlotPixelFormat   = VIC_PIX_FORMAT_X8R8G8B8;
+	sfc->SlotBlkKind       = BLK_KIND_PITCH;
+	sfc->SlotCacheWidth    = CACHE_WIDTH_64BX4;
+	sfc->SlotSurfaceWidth  = src_w - 1;
+	sfc->SlotSurfaceHeight = src_h - 1;
+	sfc->SlotLumaWidth     = src_w - 1;
+	sfc->SlotLumaHeight    = src_h - 1;
+
+	_vic_load_config(0xFFFFFFF0);
+	_vic_set_buffers(src, 0, dst);
+
+	int res = vic_wait_idle();
+	_vic_write_priv(VIC_FC_COMPOSE, COMPOSE_START);
+	res |= vic_wait_idle();
+
+	memcpy(&vic_cfg, &saved, sizeof(vic_config_t));
+	_vic_load_config(vic_layered ? 0xFFFFFF01 : 0xFFFFFFF0);
+	_vic_set_buffers(vic_ui_buf, vic_layered ? vic_bg_buf : 0, vic_dst_buf);
+	res |= vic_wait_idle();
+
+	return res;
 }
 
 int vic_wait_idle_poll(void (*service)(void))

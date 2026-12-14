@@ -71,6 +71,9 @@
 // HDA rings
 #define HDA_RING_ADDR 0xF8000000
 
+// VIC downscaled wallpaper for frosted glass. Uncached like the ones above.
+#define WP_SMALL_ADDR 0xF8100000
+
 // Animated wallpaper. Shares the RAM disk, so only one of the two is in use.
 #define WP_ARENA_ADDR  0x96000000 // AV1 decoder memory.
 #define  WP_ARENA_SZ   0x4000000  // 64MB.

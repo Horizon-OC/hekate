@@ -62,6 +62,7 @@ void vic_set_surface(const vic_surface_t *sfc);
 void vic_set_sources(u32 ui_buf, u32 bg_buf);
 int  vic_wait_idle();
 int  vic_compose();
+int  vic_scale(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h);
 int  vic_wait_idle_poll(void (*service)(void));
 int  vic_compose_poll(void (*service)(void));
 int  vic_init();

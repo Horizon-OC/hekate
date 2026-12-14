@@ -32,14 +32,15 @@
  * filter, horizontal then vertical. Growing it back to full size is a bilinear
  * filter whose weights repeat every FS_SCALE pixels.
  */
-#define FS_SCALE 4
+#define FS_SCALE 2
 #define FS_W     (1280 / FS_SCALE)
 #define FS_H     (720 / FS_SCALE)
 #define FS_PAD   8
 
-// Wallpaper blur.
-static u32  fs_blur[FS_W * FS_H + FS_PAD];
-static u32  fs_tmp[FS_W * FS_H + FS_PAD];
+// Wallpaper blur. The images are too big for the 8 MiB of the CPU0 image, so
+// they come from the heap.
+static u32 *fs_blur;
+static u32 *fs_tmp;
 static bool fs_valid;
 
 // Several popups can be open at once, each keeps a blur of what is under it.
@@ -54,7 +55,7 @@ typedef struct
 	bool valid;
 } ct_slot_t;
 
-static ct_slot_t ct[CT_SLOTS];
+static ct_slot_t *ct;
 static u32 ct_next;
 
 // Scratch rows.
@@ -62,7 +63,7 @@ static u32 sp_w[FS_W + FS_PAD];
 static u32 sp_c[FS_W + FS_PAD];
 static u32 up_w[FS_W * FS_SCALE + 2 * FS_SCALE + FS_PAD];
 static u32 up_c[FS_W * FS_SCALE + 2 * FS_SCALE + FS_PAD];
-static u32 line[FS_W + 4 * FS_PAD];
+static u32 line[FS_W + 8 * FS_PAD];
 
 static u32 fs_strength;
 
@@ -78,12 +79,6 @@ static u32 _isqrt(u32 v)
 static u32 _passes(void)
 {
 	return 1 + (MAX(fs_strength, 1) - 1) * 3;
-}
-
-static inline uint8x16_t _121(uint8x16_t l, uint8x16_t c, uint8x16_t r)
-{
-	// (l + 2c + r) / 4. One average rounds up and the other down, so it does not drift.
-	return vhaddq_u8(vrhaddq_u8(l, r), c);
 }
 
 static inline uint8x8_t _14641_half(uint8x8_t a, uint8x8_t b, uint8x8_t c, uint8x8_t d, uint8x8_t e)
@@ -103,58 +98,64 @@ static inline uint8x16_t _14641(uint8x16_t a, uint8x16_t b, uint8x16_t c, uint8x
 		_14641_half(vget_high_u8(a), vget_high_u8(b), vget_high_u8(c), vget_high_u8(d), vget_high_u8(e)));
 }
 
-// Blurs the w x h image 'a' in place, 'b' is scratch. Vectors may run past
-// a row; the next row overwrites that and the buffers are padded at the end.
+// One five tap pass with its taps 'd' pixels apart, horizontal then vertical.
+// Vectors may run past a row; the next row overwrites that and the buffers
+// are padded at the end.
+static void _pass(u32 *a, u32 *b, u32 w, u32 h, u32 d)
+{
+	u32 bytes = w * 4, pad = 2 * d, step = 4 * d;
+
+	for (u32 j = 0; j < h; j++)
+	{
+		// Padding on each side, copies of the edge.
+		u32 *row = a + j * w;
+		for (u32 k = 0; k < pad; k++)
+			line[k] = row[0];
+		memcpy(line + pad, row, bytes);
+		for (u32 k = w + pad; k < w + 2 * pad + 4; k++)
+			line[k] = row[w - 1];
+
+		const u8 *l = (const u8 *)line;
+		u8 *out = (u8 *)(b + j * w);
+		for (u32 i = 0; i < bytes; i += 16)
+			vst1q_u8(out + i, _14641(vld1q_u8(l + i), vld1q_u8(l + i + step), vld1q_u8(l + i + 2 * step),
+				vld1q_u8(l + i + 3 * step), vld1q_u8(l + i + 4 * step)));
+	}
+
+	for (s32 j = 0; j < (s32)h; j++)
+	{
+		s32 last = h - 1, far = 2 * d;
+		const u8 *p2 = (const u8 *)(b + MAX(j - far, 0) * w);
+		const u8 *p1 = (const u8 *)(b + MAX(j - (s32)d, 0) * w);
+		const u8 *c  = (const u8 *)(b + j * w);
+		const u8 *n1 = (const u8 *)(b + MIN(j + (s32)d, last) * w);
+		const u8 *n2 = (const u8 *)(b + MIN(j + far, last) * w);
+		u8 *out = (u8 *)(a + j * w);
+
+		for (u32 i = 0; i < bytes; i += 16)
+			vst1q_u8(out + i, _14641(vld1q_u8(p2 + i), vld1q_u8(p1 + i), vld1q_u8(c + i),
+				vld1q_u8(n1 + i), vld1q_u8(n2 + i)));
+	}
+}
+
+// Blurs the w x h image 'a' in place, 'b' is scratch.
 static void _blur(u32 *a, u32 *b, u32 w, u32 h)
 {
-	u32 bytes = w * 4;
-	u32 passes = _passes();
+	// A pass with spacing d spreads by d * d, and they add up. Growing the
+	// spacing reaches a wide blur in a handful of passes.
+	u32 left = 2 * _passes();
 
-	while (passes)
+	for (u32 d = 1; d * d <= left; d++)
 	{
-		bool five = passes >= 2;
-		passes -= five ? 2 : 1;
+		_pass(a, b, w, h, d);
+		left -= d * d;
+	}
 
-		for (u32 j = 0; j < h; j++)
-		{
-			// Two pixels of padding on each side, copies of the edge.
-			u32 *row = a + j * w;
-			line[0] = line[1] = row[0];
-			memcpy(line + 2, row, bytes);
-			for (u32 k = w + 2; k < w + 2 + 6; k++)
-				line[k] = row[w - 1];
-
-			const u8 *l = (const u8 *)line;
-			u8 *out = (u8 *)(b + j * w);
-			if (five)
-				for (u32 i = 0; i < bytes; i += 16)
-					vst1q_u8(out + i, _14641(vld1q_u8(l + i), vld1q_u8(l + i + 4), vld1q_u8(l + i + 8),
-						vld1q_u8(l + i + 12), vld1q_u8(l + i + 16)));
-			else
-				for (u32 i = 0; i < bytes; i += 16)
-					vst1q_u8(out + i, _121(vld1q_u8(l + i + 4), vld1q_u8(l + i + 8), vld1q_u8(l + i + 12)));
-		}
-
-		for (u32 j = 0; j < h; j++)
-		{
-			u32 jm1 = j ? j - 1 : 0, jp1 = j + 1 < h ? j + 1 : h - 1;
-			const u8 *p1 = (const u8 *)(b + jm1 * w);
-			const u8 *c  = (const u8 *)(b + j * w);
-			const u8 *n1 = (const u8 *)(b + jp1 * w);
-			u8 *out = (u8 *)(a + j * w);
-
-			if (five)
-			{
-				const u8 *p2 = (const u8 *)(b + (j > 1 ? j - 2 : 0) * w);
-				const u8 *n2 = (const u8 *)(b + (j + 2 < h ? j + 2 : h - 1) * w);
-				for (u32 i = 0; i < bytes; i += 16)
-					vst1q_u8(out + i, _14641(vld1q_u8(p2 + i), vld1q_u8(p1 + i), vld1q_u8(c + i),
-						vld1q_u8(n1 + i), vld1q_u8(n2 + i)));
-			}
-			else
-				for (u32 i = 0; i < bytes; i += 16)
-					vst1q_u8(out + i, _121(vld1q_u8(p1 + i), vld1q_u8(c + i), vld1q_u8(n1 + i)));
-		}
+	while (left)
+	{
+		u32 d = _isqrt(left);
+		_pass(a, b, w, h, d);
+		left -= d * d;
 	}
 }
 
@@ -191,31 +192,26 @@ static void _prep(u32 *sp, const u32 *a, const u32 *b, u32 wy, u32 n, s32 lo, s3
 		sp[n + 1] = sp[n + 2] = sp[n];
 }
 
-// Grows 'groups' groups of FS_SCALE pixels, the first starting at 4 * m0 + 2.
+// Grows 'groups' groups of eight pixels, the first starting at 2 * m0 + 1: a
+// small pixel, then its average with the next one, and so on.
 static void _up(u32 *dst, const u32 *sp, s32 m0, u32 groups)
 {
-	static const u8 wt[16] = { 0, 0, 0, 0, 64, 64, 64, 64, 128, 128, 128, 128, 192, 192, 192, 192 };
-	static const u8 iw[16] = { 255, 255, 255, 255, 192, 192, 192, 192, 128, 128, 128, 128, 64, 64, 64, 64 };
-	uint8x16_t w = vld1q_u8(wt), iv = vld1q_u8(iw);
-
 	const u32 *src = sp + m0 + 1;
 	u8 *out = (u8 *)dst;
-	uint8x8_t wl = vget_low_u8(w), wh = vget_high_u8(w), il = vget_low_u8(iv), ih = vget_high_u8(iv);
-	uint8x8_t s0 = vreinterpret_u8_u32(vdup_n_u32(src[0]));
 
-	for (u32 g = 0; g < groups; g++, out += 16)
+	for (u32 g = 0; g < groups; g++, src += 4, out += 32)
 	{
-		uint8x8_t s1 = vreinterpret_u8_u32(vdup_n_u32(src[g + 1]));
-		uint16x8_t lo = vmlal_u8(vmull_u8(s0, il), s1, wl);
-		uint16x8_t hi = vmlal_u8(vmull_u8(s0, ih), s1, wh);
-		vst1q_u8(out, vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8)));
-		s0 = s1;
+		uint8x16_t a = vld1q_u8((const u8 *)src);
+		uint8x16_t half = vrhaddq_u8(a, vld1q_u8((const u8 *)(src + 1)));
+		uint32x4x2_t z = vzipq_u32(vreinterpretq_u32_u8(a), vreinterpretq_u32_u8(half));
+		vst1q_u8(out, vreinterpretq_u8_u32(z.val[0]));
+		vst1q_u8(out + 16, vreinterpretq_u8_u32(z.val[1]));
 	}
 }
 
 static inline void _axis(s32 pos, u32 max, u32 *i0, u32 *i1, u32 *w)
 {
-	// Small pixel centers are at 4 * i + 2.
+	// Small pixel centers are at FS_SCALE * i + FS_SCALE / 2.
 	s32 f = pos * (256 / FS_SCALE) - 128;
 	u32 a = 0, wt = 0;
 	if (f > 0)
@@ -264,9 +260,9 @@ static inline void _span(const lv_area_t *coords, uint16_t radius, lv_coord_t y,
 // Group range covering the pixels xs..xe, with x counted from the image origin.
 static inline void _groups(s32 xs, s32 xe, s32 *m0, u32 *groups, s32 *skip)
 {
-	*m0 = (xs - 2) >> 2;
-	*groups = ((xe - 2) >> 2) - *m0 + 1;
-	*skip = xs - (4 * *m0 + 2);
+	*m0 = (xs - 1) >> 1;
+	*groups = ((xe - (2 * *m0 + 1)) >> 3) + 1;
+	*skip = xs - (2 * *m0 + 1);
 }
 
 static void _store(lv_color_t *dst, const u32 *src, u32 count)
@@ -305,21 +301,21 @@ static bool _content_capture(const lv_area_t *coords, lv_vdb_t *vdb, ct_slot_t *
 
 	for (s32 j = 0; j < sh; j++)
 	{
-		s32 y0 = MIN(j * FS_SCALE + FS_SCALE / 4, h - 1);
-		s32 y1 = MIN(j * FS_SCALE + FS_SCALE * 3 / 4, h - 1);
+		s32 y0 = MIN(j * 2, h - 1);
+		s32 y1 = MIN(j * 2 + 1, h - 1);
 		const u32 *r0 = (const u32 *)vdb->buf + (a.y1 + y0 - vdb->area.y1) * vw + (a.x1 - vdb->area.x1);
 		const u32 *r1 = (const u32 *)vdb->buf + (a.y1 + y1 - vdb->area.y1) * vw + (a.x1 - vdb->area.x1);
 		u32 *out = slot->px + j * sw;
 		s32 i = 0;
 
-		// Four blocks at a time while all sixteen pixels are inside the popup.
-		for (; i * FS_SCALE + 4 * FS_SCALE <= w; i += 4)
+		// Four blocks at a time while all eight pixels are inside the popup.
+		for (; i * 2 + 8 <= w; i += 4)
 		{
-			uint32x4x4_t p = vld4q_u32((const uint32_t *)(r0 + i * FS_SCALE));
-			uint32x4x4_t q = vld4q_u32((const uint32_t *)(r1 + i * FS_SCALE));
+			uint32x4x2_t p = vld2q_u32((const uint32_t *)(r0 + i * 2));
+			uint32x4x2_t q = vld2q_u32((const uint32_t *)(r1 + i * 2));
 			uint8x16_t v[4] = {
-				vreinterpretq_u8_u32(p.val[1]), vreinterpretq_u8_u32(p.val[3]),
-				vreinterpretq_u8_u32(q.val[1]), vreinterpretq_u8_u32(q.val[3])
+				vreinterpretq_u8_u32(p.val[0]), vreinterpretq_u8_u32(p.val[1]),
+				vreinterpretq_u8_u32(q.val[0]), vreinterpretq_u8_u32(q.val[1])
 			};
 
 			// Premultiply: c * (a + 1) / 256, the alpha byte keeps its own value.
@@ -342,7 +338,7 @@ static bool _content_capture(const lv_area_t *coords, lv_vdb_t *vdb, ct_slot_t *
 			u32 rb = 0, g = 0, al = 0;
 			for (u32 s = 0; s < 4; s++)
 			{
-				s32 x = MIN(i * FS_SCALE + FS_SCALE / 4 + (s & 1) * (FS_SCALE / 2), w - 1);
+				s32 x = MIN(i * 2 + (s & 1), w - 1);
 				u32 px = (s >> 1) ? r1[x] : r0[x];
 				u32 alpha = px >> 24;
 				u32 f = alpha + 1;
@@ -388,7 +384,7 @@ static void _fill_wallpaper(const lv_area_t *coords, const lv_area_t *mask, uint
 
 		u32 v0, v1, wy;
 		_axis(y, FS_H, &v0, &v1, &wy);
-		_prep(sp_w, fs_blur + v0 * FS_W, fs_blur + v1 * FS_W, wy, FS_W, m0, m0 + groups);
+		_prep(sp_w, fs_blur + v0 * FS_W, fs_blur + v1 * FS_W, wy, FS_W, m0, m0 + 4 * groups);
 		_up(up_w, sp_w, m0, groups);
 
 		_store(vdb->buf + (u32)(y - vdb->area.y1) * vw + (xs - vdb->area.x1), up_w + skip, xe - xs + 1);
@@ -440,7 +436,7 @@ static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16
 
 		u32 c0, c1, cy;
 		_axis(y - slot->area.y1, sh, &c0, &c1, &cy);
-		_prep(sp_c, slot->px + c0 * sw, slot->px + c1 * sw, cy, sw, mc, mc + groups_c);
+		_prep(sp_c, slot->px + c0 * sw, slot->px + c1 * sw, cy, sw, mc, mc + 4 * groups_c);
 		_up(up_c, sp_c, mc, groups_c);
 
 		u32 count = xe - xs + 1;
@@ -458,7 +454,7 @@ static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16
 
 		u32 v0, v1, wy;
 		_axis(y, FS_H, &v0, &v1, &wy);
-		_prep(sp_w, fs_blur + v0 * FS_W, fs_blur + v1 * FS_W, wy, FS_W, mw, mw + groups_w);
+		_prep(sp_w, fs_blur + v0 * FS_W, fs_blur + v1 * FS_W, wy, FS_W, mw, mw + 4 * groups_w);
 		_up(up_w, sp_w, mw, groups_w);
 
 		// Popup color plus wallpaper through the part that is see-through.
@@ -519,6 +515,20 @@ void gui_frost_set_strength(u32 strength)
 {
 	fs_strength = MIN(strength, 10);
 	fs_last = 0;
+	if (fs_strength && !fs_blur)
+	{
+		fs_blur = (u32 *)malloc((FS_W * FS_H + FS_PAD) * sizeof(u32));
+		fs_tmp  = (u32 *)malloc((FS_W * FS_H + FS_PAD) * sizeof(u32));
+		ct      = (ct_slot_t *)calloc(CT_SLOTS, sizeof(ct_slot_t));
+	}
+
+	// Without the buffers there is no frost.
+	if (!fs_blur || !fs_tmp || !ct)
+	{
+		fs_strength = 0;
+		return;
+	}
+
 	for (u32 i = 0; i < CT_SLOTS; i++)
 		ct[i].valid = false;
 
@@ -536,30 +546,56 @@ u8 gui_frost_tint_opa(void)
 	return 25 + fs_strength * 20;
 }
 
+#define FS_UNWRITTEN 0x00ABCDEF
+
+// VIC shrinks the frame. Returns false if it did not produce a picture.
+static bool _shrink_vic(u32 frame)
+{
+	volatile u32 *small = (volatile u32 *)WP_SMALL_ADDR;
+
+	small[0] = small[FS_W * FS_H - 1] = FS_UNWRITTEN;
+	__asm__ volatile("dsb sy" ::: "memory");
+
+	if (vic_scale(frame, 1280, 720, WP_SMALL_ADDR, FS_W, FS_H))
+		return false;
+
+	if (small[0] == FS_UNWRITTEN || small[FS_W * FS_H - 1] == FS_UNWRITTEN)
+		return false;
+
+	memcpy(fs_blur, (const void *)WP_SMALL_ADDR, FS_W * FS_H * sizeof(u32));
+
+	return true;
+}
+
+// Averages every 2x2 block.
+static void _shrink_cpu(u32 frame)
+{
+	const u32 *src = (const u32 *)frame;
+
+	for (u32 j = 0; j < FS_H; j++)
+	{
+		const u32 *r0 = src + j * 2 * 1280;
+		const u32 *r1 = r0 + 1280;
+		u32 *out = fs_blur + j * FS_W;
+
+		for (u32 i = 0; i < FS_W; i += 4)
+		{
+			uint32x4x2_t a = vld2q_u32((const uint32_t *)(r0 + i * 2));
+			uint32x4x2_t b = vld2q_u32((const uint32_t *)(r1 + i * 2));
+			uint8x16_t top = vrhaddq_u8(vreinterpretq_u8_u32(a.val[0]), vreinterpretq_u8_u32(a.val[1]));
+			uint8x16_t bot = vrhaddq_u8(vreinterpretq_u8_u32(b.val[0]), vreinterpretq_u8_u32(b.val[1]));
+			vst1q_u8((u8 *)(out + i), vhaddq_u8(top, bot));
+		}
+	}
+}
+
 bool gui_frost_capture(u32 frame)
 {
 	if (!frame || !fs_strength)
 		return false;
 
-	const u32 *src = (const u32 *)frame;
-
-	// Four samples from every block (pixels 1 and 3 of two rows) are plenty for a blur.
-	for (u32 j = 0; j < FS_H; j++)
-	{
-		const u32 *r0 = src + (j * FS_SCALE + FS_SCALE / 4) * 1280;
-		const u32 *r1 = src + (j * FS_SCALE + FS_SCALE * 3 / 4) * 1280;
-		u32 *out = fs_blur + j * FS_W;
-
-		// Four blocks at a time, de-interleaved so each vector holds one pixel position.
-		for (u32 i = 0; i < FS_W; i += 4)
-		{
-			uint32x4x4_t a = vld4q_u32((const uint32_t *)(r0 + i * FS_SCALE));
-			uint32x4x4_t b = vld4q_u32((const uint32_t *)(r1 + i * FS_SCALE));
-			uint8x16_t top = vrhaddq_u8(vreinterpretq_u8_u32(a.val[1]), vreinterpretq_u8_u32(a.val[3]));
-			uint8x16_t bot = vrhaddq_u8(vreinterpretq_u8_u32(b.val[1]), vreinterpretq_u8_u32(b.val[3]));
-			vst1q_u8((u8 *)(out + i), vhaddq_u8(top, bot));
-		}
-	}
+	if (!_shrink_vic(frame))
+		_shrink_cpu(frame);
 
 	_blur(fs_blur, fs_tmp, FS_W, FS_H);
 
