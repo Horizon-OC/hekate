@@ -14,6 +14,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#pragma GCC optimize("O3")
+
 #include <string.h>
 #include <arm_neon.h>
 
@@ -60,7 +62,7 @@ static u32 sp_w[FS_W + FS_PAD];
 static u32 sp_c[FS_W + FS_PAD];
 static u32 up_w[FS_W * FS_SCALE + 2 * FS_SCALE + FS_PAD];
 static u32 up_c[FS_W * FS_SCALE + 2 * FS_SCALE + FS_PAD];
-static u32 line[FS_W + FS_PAD];
+static u32 line[FS_W + 4 * FS_PAD];
 
 static u32 fs_strength;
 
@@ -84,57 +86,95 @@ static inline uint8x16_t _121(uint8x16_t l, uint8x16_t c, uint8x16_t r)
 	return vhaddq_u8(vrhaddq_u8(l, r), c);
 }
 
-// Blurs the w x h image 'a' in place, 'b' is scratch.
+static inline uint8x8_t _14641_half(uint8x8_t a, uint8x8_t b, uint8x8_t c, uint8x8_t d, uint8x8_t e)
+{
+	uint16x8_t s = vaddl_u8(a, e);
+	s = vmlaq_n_u16(s, vaddl_u8(b, d), 4);
+	s = vmlal_u8(s, c, vdup_n_u8(6));
+
+	return vrshrn_n_u16(s, 4);
+}
+
+// (a + 4b + 6c + 4d + e) / 16, the same as two 1-2-1 passes in one.
+static inline uint8x16_t _14641(uint8x16_t a, uint8x16_t b, uint8x16_t c, uint8x16_t d, uint8x16_t e)
+{
+	return vcombine_u8(
+		_14641_half(vget_low_u8(a), vget_low_u8(b), vget_low_u8(c), vget_low_u8(d), vget_low_u8(e)),
+		_14641_half(vget_high_u8(a), vget_high_u8(b), vget_high_u8(c), vget_high_u8(d), vget_high_u8(e)));
+}
+
+// Blurs the w x h image 'a' in place, 'b' is scratch. Vectors may run past
+// a row; the next row overwrites that and the buffers are padded at the end.
 static void _blur(u32 *a, u32 *b, u32 w, u32 h)
 {
 	u32 bytes = w * 4;
+	u32 passes = _passes();
 
-	for (u32 pass = 0; pass < _passes(); pass++)
+	while (passes)
 	{
+		bool five = passes >= 2;
+		passes -= five ? 2 : 1;
+
 		for (u32 j = 0; j < h; j++)
 		{
-			// One pixel of padding on each side, copies of the edge.
+			// Two pixels of padding on each side, copies of the edge.
 			u32 *row = a + j * w;
-			line[0] = row[0];
-			memcpy(line + 1, row, bytes);
-			for (u32 k = w + 1; k < w + 1 + 4; k++)
+			line[0] = line[1] = row[0];
+			memcpy(line + 2, row, bytes);
+			for (u32 k = w + 2; k < w + 2 + 6; k++)
 				line[k] = row[w - 1];
 
-			u32 *out = b + j * w;
-			for (u32 i = 0; i < bytes; i += 16)
-			{
-				uint8x16_t l = vld1q_u8((u8 *)line + i);
-				uint8x16_t c = vld1q_u8((u8 *)line + i + 4);
-				uint8x16_t r = vld1q_u8((u8 *)line + i + 8);
-				// The last vector may run past the row, the scratch has room for it.
-				vst1q_u8((u8 *)out + i, _121(l, c, r));
-			}
+			const u8 *l = (const u8 *)line;
+			u8 *out = (u8 *)(b + j * w);
+			if (five)
+				for (u32 i = 0; i < bytes; i += 16)
+					vst1q_u8(out + i, _14641(vld1q_u8(l + i), vld1q_u8(l + i + 4), vld1q_u8(l + i + 8),
+						vld1q_u8(l + i + 12), vld1q_u8(l + i + 16)));
+			else
+				for (u32 i = 0; i < bytes; i += 16)
+					vst1q_u8(out + i, _121(vld1q_u8(l + i + 4), vld1q_u8(l + i + 8), vld1q_u8(l + i + 12)));
 		}
 
 		for (u32 j = 0; j < h; j++)
 		{
-			const u8 *p = (const u8 *)(b + (j ? j - 1 : 0) * w);
-			const u8 *c = (const u8 *)(b + j * w);
-			const u8 *n = (const u8 *)(b + (j + 1 < h ? j + 1 : j) * w);
+			u32 jm1 = j ? j - 1 : 0, jp1 = j + 1 < h ? j + 1 : h - 1;
+			const u8 *p1 = (const u8 *)(b + jm1 * w);
+			const u8 *c  = (const u8 *)(b + j * w);
+			const u8 *n1 = (const u8 *)(b + jp1 * w);
 			u8 *out = (u8 *)(a + j * w);
 
-			for (u32 i = 0; i < bytes; i += 16)
-				vst1q_u8(out + i, _121(vld1q_u8(p + i), vld1q_u8(c + i), vld1q_u8(n + i)));
+			if (five)
+			{
+				const u8 *p2 = (const u8 *)(b + (j > 1 ? j - 2 : 0) * w);
+				const u8 *n2 = (const u8 *)(b + (j + 2 < h ? j + 2 : h - 1) * w);
+				for (u32 i = 0; i < bytes; i += 16)
+					vst1q_u8(out + i, _14641(vld1q_u8(p2 + i), vld1q_u8(p1 + i), vld1q_u8(c + i),
+						vld1q_u8(n1 + i), vld1q_u8(n2 + i)));
+			}
+			else
+				for (u32 i = 0; i < bytes; i += 16)
+					vst1q_u8(out + i, _121(vld1q_u8(p1 + i), vld1q_u8(c + i), vld1q_u8(n1 + i)));
 		}
 	}
 }
 
-// Row 'a' blended toward row 'b' by wy / 256 (wy is a multiple of 2), padded for _up().
-static void _prep(u32 *sp, const u32 *a, const u32 *b, u32 wy, u32 n)
+// Small pixels lo..hi of row 'a' blended toward row 'b' by wy / 256 (a
+// multiple of 2), stored one place to the right in 'sp' with edge copies.
+static void _prep(u32 *sp, const u32 *a, const u32 *b, u32 wy, u32 n, s32 lo, s32 hi)
 {
-	u32 bytes = n * 4;
+	if (lo < 0)
+		lo = 0;
+	if (hi > (s32)n - 1)
+		hi = n - 1;
+
+	u32 from = lo * 4, to = (hi + 1) * 4;
 
 	if (!wy)
-		memcpy(sp + 1, a, bytes);
+		memcpy(sp + 1 + lo, a + lo, to - from);
 	else
 	{
 		s16 k = wy >> 1;
-		for (u32 i = 0; i < bytes; i += 8)
+		for (u32 i = from; i < to; i += 8)
 		{
 			uint8x8_t va = vld1_u8((const u8 *)a + i);
 			uint8x8_t vb = vld1_u8((const u8 *)b + i);
@@ -145,8 +185,10 @@ static void _prep(u32 *sp, const u32 *a, const u32 *b, u32 wy, u32 n)
 		}
 	}
 
-	sp[0] = sp[1];
-	sp[n + 1] = sp[n + 2] = sp[n];
+	if (!lo)
+		sp[0] = sp[1];
+	if (hi == (s32)n - 1)
+		sp[n + 1] = sp[n + 2] = sp[n];
 }
 
 // Grows 'groups' groups of FS_SCALE pixels, the first starting at 4 * m0 + 2.
@@ -156,13 +198,18 @@ static void _up(u32 *dst, const u32 *sp, s32 m0, u32 groups)
 	static const u8 iw[16] = { 255, 255, 255, 255, 192, 192, 192, 192, 128, 128, 128, 128, 64, 64, 64, 64 };
 	uint8x16_t w = vld1q_u8(wt), iv = vld1q_u8(iw);
 
-	for (u32 g = 0; g < groups; g++)
+	const u32 *src = sp + m0 + 1;
+	u8 *out = (u8 *)dst;
+	uint8x8_t wl = vget_low_u8(w), wh = vget_high_u8(w), il = vget_low_u8(iv), ih = vget_high_u8(iv);
+	uint8x8_t s0 = vreinterpret_u8_u32(vdup_n_u32(src[0]));
+
+	for (u32 g = 0; g < groups; g++, out += 16)
 	{
-		uint8x16_t s0 = vreinterpretq_u8_u32(vdupq_n_u32(sp[m0 + g + 1]));
-		uint8x16_t s1 = vreinterpretq_u8_u32(vdupq_n_u32(sp[m0 + g + 2]));
-		uint16x8_t lo = vmlal_u8(vmull_u8(vget_low_u8(s0), vget_low_u8(iv)), vget_low_u8(s1), vget_low_u8(w));
-		uint16x8_t hi = vmlal_u8(vmull_u8(vget_high_u8(s0), vget_high_u8(iv)), vget_high_u8(s1), vget_high_u8(w));
-		vst1q_u8((u8 *)(dst + g * FS_SCALE), vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8)));
+		uint8x8_t s1 = vreinterpret_u8_u32(vdup_n_u32(src[g + 1]));
+		uint16x8_t lo = vmlal_u8(vmull_u8(s0, il), s1, wl);
+		uint16x8_t hi = vmlal_u8(vmull_u8(s0, ih), s1, wh);
+		vst1q_u8(out, vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8)));
+		s0 = s1;
 	}
 }
 
@@ -251,26 +298,59 @@ static bool _content_capture(const lv_area_t *coords, lv_vdb_t *vdb, ct_slot_t *
 	s32 sw = (w + FS_SCALE - 1) / FS_SCALE, sh = (h + FS_SCALE - 1) / FS_SCALE;
 	lv_coord_t vw = lv_area_get_width(&vdb->area);
 
+	static const u8 pick[8] = { 3, 3, 3, 3, 7, 7, 7, 7 };
+	static const u8 amask[16] = { 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF };
+	uint8x8_t idx = vld1_u8(pick);
+	uint8x16_t am = vld1q_u8(amask);
+
 	for (s32 j = 0; j < sh; j++)
 	{
-		for (s32 i = 0; i < sw; i++)
+		s32 y0 = MIN(j * FS_SCALE + FS_SCALE / 4, h - 1);
+		s32 y1 = MIN(j * FS_SCALE + FS_SCALE * 3 / 4, h - 1);
+		const u32 *r0 = (const u32 *)vdb->buf + (a.y1 + y0 - vdb->area.y1) * vw + (a.x1 - vdb->area.x1);
+		const u32 *r1 = (const u32 *)vdb->buf + (a.y1 + y1 - vdb->area.y1) * vw + (a.x1 - vdb->area.x1);
+		u32 *out = slot->px + j * sw;
+		s32 i = 0;
+
+		// Four blocks at a time while all sixteen pixels are inside the popup.
+		for (; i * FS_SCALE + 4 * FS_SCALE <= w; i += 4)
+		{
+			uint32x4x4_t p = vld4q_u32((const uint32_t *)(r0 + i * FS_SCALE));
+			uint32x4x4_t q = vld4q_u32((const uint32_t *)(r1 + i * FS_SCALE));
+			uint8x16_t v[4] = {
+				vreinterpretq_u8_u32(p.val[1]), vreinterpretq_u8_u32(p.val[3]),
+				vreinterpretq_u8_u32(q.val[1]), vreinterpretq_u8_u32(q.val[3])
+			};
+
+			// Premultiply: c * (a + 1) / 256, the alpha byte keeps its own value.
+			for (u32 k = 0; k < 4; k++)
+			{
+				uint8x8_t l = vget_low_u8(v[k]), hgh = vget_high_u8(v[k]);
+				uint8x8_t al = vtbl1_u8(l, idx), ah = vtbl1_u8(hgh, idx);
+				uint8x8_t pl = vshrn_n_u16(vaddw_u8(vmull_u8(l, al), l), 8);
+				uint8x8_t ph = vshrn_n_u16(vaddw_u8(vmull_u8(hgh, ah), hgh), 8);
+				v[k] = vbslq_u8(am, v[k], vcombine_u8(pl, ph));
+			}
+
+			uint8x16_t avg = vhaddq_u8(vrhaddq_u8(v[0], v[1]), vrhaddq_u8(v[2], v[3]));
+			vst1q_u8((u8 *)(out + i), avg);
+		}
+
+		// The rest, clamped to the popup's edge.
+		for (; i < sw; i++)
 		{
 			u32 rb = 0, g = 0, al = 0;
 			for (u32 s = 0; s < 4; s++)
 			{
-				s32 x = i * FS_SCALE + FS_SCALE / 4 + (s & 1) * (FS_SCALE / 2);
-				s32 y = j * FS_SCALE + FS_SCALE / 4 + (s >> 1) * (FS_SCALE / 2);
-				x = MIN(x, w - 1);
-				y = MIN(y, h - 1);
-
-				u32 p = vdb->buf[(a.y1 + y - vdb->area.y1) * vw + (a.x1 + x - vdb->area.x1)].full;
-				u32 alpha = p >> 24;
-				u32 f = alpha + (alpha >> 7);
-				rb += (((p & 0x00FF00FF) * f) >> 8) & 0x00FF00FF;
-				g  += (((p & 0x0000FF00) * f) >> 8) & 0x0000FF00;
+				s32 x = MIN(i * FS_SCALE + FS_SCALE / 4 + (s & 1) * (FS_SCALE / 2), w - 1);
+				u32 px = (s >> 1) ? r1[x] : r0[x];
+				u32 alpha = px >> 24;
+				u32 f = alpha + 1;
+				rb += (((px & 0x00FF00FF) * f) >> 8) & 0x00FF00FF;
+				g  += (((px & 0x0000FF00) * f) >> 8) & 0x0000FF00;
 				al += alpha;
 			}
-			slot->px[j * sw + i] = ((rb >> 2) & 0x00FF00FF) | ((g >> 2) & 0x0000FF00) | ((al >> 2) << 24);
+			out[i] = ((rb >> 2) & 0x00FF00FF) | ((g >> 2) & 0x0000FF00) | ((al >> 2) << 24);
 		}
 	}
 
@@ -302,13 +382,13 @@ static void _fill_wallpaper(const lv_area_t *coords, const lv_area_t *mask, uint
 		if (xe < xs)
 			continue;
 
-		u32 v0, v1, wy;
-		_axis(y, FS_H, &v0, &v1, &wy);
-		_prep(sp_w, fs_blur + v0 * FS_W, fs_blur + v1 * FS_W, wy, FS_W);
-
 		s32 m0, skip;
 		u32 groups;
 		_groups(xs, xe, &m0, &groups, &skip);
+
+		u32 v0, v1, wy;
+		_axis(y, FS_H, &v0, &v1, &wy);
+		_prep(sp_w, fs_blur + v0 * FS_W, fs_blur + v1 * FS_W, wy, FS_W, m0, m0 + groups);
 		_up(up_w, sp_w, m0, groups);
 
 		_store(vdb->buf + (u32)(y - vdb->area.y1) * vw + (xs - vdb->area.x1), up_w + skip, xe - xs + 1);
@@ -354,13 +434,13 @@ static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16
 		if (xe < xs)
 			continue;
 
-		u32 c0, c1, cy;
-		_axis(y - slot->area.y1, sh, &c0, &c1, &cy);
-		_prep(sp_c, slot->px + c0 * sw, slot->px + c1 * sw, cy, sw);
-
 		s32 mc, skip_c;
 		u32 groups_c;
 		_groups(xs - slot->area.x1, xe - slot->area.x1, &mc, &groups_c, &skip_c);
+
+		u32 c0, c1, cy;
+		_axis(y - slot->area.y1, sh, &c0, &c1, &cy);
+		_prep(sp_c, slot->px + c0 * sw, slot->px + c1 * sw, cy, sw, mc, mc + groups_c);
 		_up(up_c, sp_c, mc, groups_c);
 
 		u32 count = xe - xs + 1;
@@ -372,13 +452,13 @@ static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16
 			continue;
 		}
 
-		u32 v0, v1, wy;
-		_axis(y, FS_H, &v0, &v1, &wy);
-		_prep(sp_w, fs_blur + v0 * FS_W, fs_blur + v1 * FS_W, wy, FS_W);
-
 		s32 mw, skip_w;
 		u32 groups_w;
 		_groups(xs, xe, &mw, &groups_w, &skip_w);
+
+		u32 v0, v1, wy;
+		_axis(y, FS_H, &v0, &v1, &wy);
+		_prep(sp_w, fs_blur + v0 * FS_W, fs_blur + v1 * FS_W, wy, FS_W, mw, mw + groups_w);
 		_up(up_w, sp_w, mw, groups_w);
 
 		// Popup color plus wallpaper through the part that is see-through.
