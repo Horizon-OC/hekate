@@ -19,6 +19,7 @@
 #include <power/max77620.h>
 #include <power/max77812.h>
 #include <soc/fuse.h>
+#include <soc/hw_init.h>
 #include <soc/i2c.h>
 #include <soc/timer.h>
 #include <soc/t210.h>
@@ -290,6 +291,27 @@ void max77620_config_gpio(u32 gpio_id, bool enable)
 	else
 		val = MAX77620_CNFG_GPIO_DIR_INPUT | MAX77620_CNFG_GPIO_DRV_OPENDRAIN;
 	i2c_send_byte(I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_GPIO0 + gpio_id, val);
+}
+
+static u8 _cpu_pmic_version = 0;
+
+// For an image that gets the revision handed over instead of reading it.
+void max7762x_cpu_pmic_version_set(u8 version)
+{
+	_cpu_pmic_version = version;
+}
+
+u8 max7762x_cpu_pmic_version(void)
+{
+	if (_cpu_pmic_version)
+		return _cpu_pmic_version;
+
+	if (hw_get_chip_id() != GP_HIDREV_MAJOR_T210B01)
+		_cpu_pmic_version = i2c_recv_byte(I2C_5, MAX77621_CPU_I2C_ADDR, MAX77621_REG_CHIPID1);
+	else
+		_cpu_pmic_version = i2c_recv_byte(I2C_5, _max77812_get_address(), MAX77812_REG_VERSION) & 7;
+
+	return _cpu_pmic_version;
 }
 
 void max77621_config_default(u32 id, bool por)

@@ -104,6 +104,8 @@ void cpu0_host_run()
 	memset((void *)mb, 0, sizeof(cpu0_mbox_t));
 	memset((void *)CPU0_LOG_ADDR, 0, sizeof(cpu0_log_t));
 	_log_sent = 0;
+	// Read before CPU0 starts CL-DVFS on the PMIC's bus. this is needed as otherwise a race will occur between CL-DVFS and UI
+	mb->pmic_version = max7762x_cpu_pmic_version();
 	memcpy((void *)CPU0_IMG_BASE, cpu0_blob_start, size);
 	bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
 

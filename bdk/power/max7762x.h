@@ -170,6 +170,8 @@ void max77620_config_gpio(u32 id, bool enable);
 void max77620_config_default();
 void max77620_low_battery_monitor_config(bool enable);
 
+u8   max7762x_cpu_pmic_version(void);
+void max7762x_cpu_pmic_version_set(u8 version);
 void max77621_config_default(u32 id, bool por);
 
 #endif

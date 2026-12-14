@@ -42,6 +42,7 @@ typedef struct {
     volatile unsigned int req;          /* CPU0_REQ_*, CPU0 stops after it     */
     volatile unsigned int req_arg;
     volatile unsigned int stopping;     /* set once shutdown has begun         */
+    volatile unsigned int pmic_version; /* CPU PMIC revision, read by the BPMP */
 } cpu0_mbox_t;
 
 #endif /* CPU0_MBOX_H */

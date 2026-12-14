@@ -15,6 +15,7 @@
  */
 
 #include <mem/heap.h>
+#include <power/max7762x.h>
 #include <soc/hw_init.h>
 
 #include "cpu0_dfll.h"
@@ -142,6 +143,7 @@ void cpu0_main(void)
     _publish();
 
     heap_init((void *)CPU0_HEAP_ADDR);
+    max7762x_cpu_pmic_version_set(MBOX->pmic_version);
     cpu0_dfll_enable();
     nyx_cpu0_main();
     _park();

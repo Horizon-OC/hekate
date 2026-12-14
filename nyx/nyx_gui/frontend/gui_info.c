@@ -3146,16 +3146,16 @@ static lv_res_t _create_window_battery_status(lv_obj_t *btn)
 	switch (cpu_gpu_pmic_type)
 	{
 	case 0:
-		version = i2c_recv_byte(I2C_5, MAX77621_CPU_I2C_ADDR, MAX77621_REG_CHIPID1);
+		version = max7762x_cpu_pmic_version();
 		s_printf(txt_buf + strlen(txt_buf), "max77621 v%d%s",
 			version , version == 18 ? "" : "#FF8000 "SYMBOL_WARNING"#");
 		break;
 	case 1:
 		s_printf(txt_buf + strlen(txt_buf), "max77812-2 v%d",    // High power GPU. 2 Outputs, phases 3 1.
-			i2c_recv_byte(I2C_5, MAX77812_PHASE31_CPU_I2C_ADDR, MAX77812_REG_VERSION) & 7);
+			max7762x_cpu_pmic_version());
 		break;
 	case 2:
-		version = i2c_recv_byte(I2C_5, MAX77812_PHASE211_CPU_I2C_ADDR, MAX77812_REG_VERSION) & 7;
+		version = max7762x_cpu_pmic_version();
 		s_printf(txt_buf + strlen(txt_buf), "max77812-3 v%d%s", // Low  power GPU. 3 Outputs, phases 2 1 1.
 			version, version == 5 ? "" : "#FF8000 "SYMBOL_WARNING"#");
 		break;
