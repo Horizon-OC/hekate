@@ -423,6 +423,17 @@ static u32  _stream_next = 0;
 
 static void _admaif_tx_stop(void);
 
+#define EXT_RATE 48000u
+
+static u32 _rs_phase = 0;
+static s16 _rs_prev[2];
+static s16 *_rs_buf = NULL;
+
+static bool _ext_resample(void)
+{
+    return _ext && _rate != 32000u && _rate != 44100u && _rate != EXT_RATE;
+}
+
 static bool _adma_ch0_stop(void)
 {
     APE(ADMA_CH0_CMD) = 0;
@@ -471,7 +482,7 @@ static bool _stream_begin(const void *src, u32 len, u32 nbuf)
 {
     if (_ext) {
         bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
-        return _ext->start(src, len * nbuf, _rate);
+        return _ext->start(src, len * nbuf, _ext_resample() ? EXT_RATE : _rate);
     }
 
     APE(ADMAIF_CH0_TX_ENABLE) = 0;
@@ -508,6 +519,8 @@ bool audio_stream_start(void) {
     audio_bgm_stop();
 
     memset(_adma_ring, 0, sizeof(_adma_ring));
+    _rs_phase = 0;
+    _rs_prev[0] = _rs_prev[1] = 0;
     if (!_stream_begin(_adma_ring, ADMA_HALF_BYTES, 2u))
         return false;
 
@@ -529,10 +542,33 @@ u32 audio_stream_put(const s16 *samples, u32 frames) {
         return 0;
     }
 
-    u32 n = MIN(frames, AUDIO_STREAM_HALF_FRAMES);
+    u32 n;
     s16 *half = &_adma_ring[_stream_next * ADMA_HALF_SAMPLES];
-    memcpy(half, samples, n * 4u);
-    memset(half + n * 2u, 0, (AUDIO_STREAM_HALF_FRAMES - n) * 4u);
+    if (_ext_resample()) {
+        u32 step = (u32)(((u64)_rate << 16) / EXT_RATE);
+        u32 out = 0;
+        n = 0;
+        while (n < frames && out < AUDIO_STREAM_HALF_FRAMES) {
+            const s16 *cur = &samples[n * 2u];
+            while (out < AUDIO_STREAM_HALF_FRAMES && _rs_phase < 0x10000u) {
+                for (u32 c = 0; c < 2; c++)
+                    half[out * 2u + c] = (s16)(_rs_prev[c] + (((s32)cur[c] - _rs_prev[c]) * (s32)_rs_phase >> 16));
+                out++;
+                _rs_phase += step;
+            }
+            if (_rs_phase < 0x10000u)
+                break;
+            _rs_phase -= 0x10000u;
+            _rs_prev[0] = cur[0];
+            _rs_prev[1] = cur[1];
+            n++;
+        }
+        memset(half + out * 2u, 0, (AUDIO_STREAM_HALF_FRAMES - out) * 4u);
+    } else {
+        n = MIN(frames, AUDIO_STREAM_HALF_FRAMES);
+        memcpy(half, samples, n * 4u);
+        memset(half + n * 2u, 0, (AUDIO_STREAM_HALF_FRAMES - n) * 4u);
+    }
     bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
 
     _stream_next ^= 1u;
@@ -837,6 +873,42 @@ void audio_set_sample_rate(u32 rate)
     _codec_rmw(0x70, (u16)~0x000Cu, 0x0000); /* I2S1 data length = 16-bit */
 }
 
+static bool _bgm_begin(void)
+{
+    const void *src = _bgm_src;
+    u32 len = _bgm_len;
+
+    if (_rs_buf) {
+        free(_rs_buf);
+        _rs_buf = NULL;
+    }
+
+    if (_ext_resample()) {
+        u32 frames = _bgm_len / 4u;
+        u32 ofr = (u32)((u64)frames * EXT_RATE / _rate) & ~31u;
+        u8 *raw = ofr ? (u8 *)malloc(ofr * 4u + 128u) : NULL;
+        if (raw) {
+            _rs_buf = (s16 *)raw;
+            s16 *dst = (s16 *)ALIGN((u32)raw, 128);
+            const s16 *in = (const s16 *)_bgm_src;
+            u32 step = (u32)(((u64)_rate << 16) / EXT_RATE);
+            u32 pos = 0;
+            for (u32 i = 0; i < ofr; i++, pos += step) {
+                u32 a = pos >> 16, f = pos & 0xFFFFu;
+                u32 b = (a + 1 < frames) ? a + 1 : a;
+                if (a >= frames)
+                    a = b = frames - 1;
+                for (u32 c = 0; c < 2; c++)
+                    dst[i * 2u + c] = (s16)(in[a * 2u + c] + (((s32)in[b * 2u + c] - in[a * 2u + c]) * (s32)f >> 16));
+            }
+            src = dst;
+            len = ofr * 4u;
+        }
+    }
+
+    return _stream_begin(src, len, 1u);
+}
+
 bool audio_bgm_start(const s16 *pcm, u32 bytes, u32 sample_rate) {
     if (!_audio_initialized || !pcm || bytes < 4u)
         return false;
@@ -847,7 +919,7 @@ bool audio_bgm_start(const s16 *pcm, u32 bytes, u32 sample_rate) {
 
     _bgm_src = pcm;
     _bgm_len = bytes & ~3u;
-    _bgm_running = _stream_begin(_bgm_src, _bgm_len, 1u);
+    _bgm_running = _bgm_begin();
     return _bgm_running;
 }
 
@@ -872,7 +944,7 @@ void audio_set_external(const audio_ext_t *ext) {
         memset(_adma_ring, 0, sizeof(_adma_ring));
         _stream_begin(_adma_ring, ADMA_HALF_BYTES, 2u);
     } else if (bgm) {
-        _bgm_running = _stream_begin(_bgm_src, _bgm_len, 1u);
+        _bgm_running = _bgm_begin();
     }
 
     if (bgm || stream)
