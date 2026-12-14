@@ -350,14 +350,19 @@ static u32 fb_next    = NYX_FB2_ADDRESS; // To be shown.
 static u32 fb_vic_src = NYX_FB2_ADDRESS;
 static u32 wp_layer;
 static u32 wp_vic_src;
+static u32 wp_vic_w;
 
 static void _disp_compose(void)
 {
-	if (fb_next != fb_vic_src || wp_layer != wp_vic_src) {
+	u32 bg_w = 1280, bg_h = 720;
+	u32 bg = gui_frost_backdrop(wp_layer, &bg_w, &bg_h);
+
+	if (fb_next != fb_vic_src || bg != wp_vic_src || bg_w != wp_vic_w) {
 		vic_wait_idle_poll(gui_bt_pair_poll);
-		vic_set_sources(fb_next, wp_layer);
+		vic_set_sources(fb_next, bg, bg_w, bg_h);
 		fb_vic_src = fb_next;
-		wp_vic_src = wp_layer;
+		wp_vic_src = bg;
+		wp_vic_w = bg_w;
 	}
 	vic_compose_poll(gui_bt_pair_poll);
 	_fps_frames++;
@@ -368,6 +373,7 @@ static void _disp_layer_off(void)
 	if (!wp_layer)
 		return;
 
+	gui_frost_backdrop_off();
 	wp_layer = 0;
 	lv_vmap_set_punch(NULL);
 	lv_obj_invalidate(lv_scr_act());
@@ -1779,6 +1785,17 @@ static void _update_fps(void *params)
 		s_printf(label, " %2d FPS", fps);
 		lv_label_set_text(status_bar.fps, label);
 		lv_obj_realign(status_bar.fps);
+
+		// TEMPORARY: frost timing in the middle of the screen.
+		static lv_obj_t *timing_lbl;
+		if (!timing_lbl)
+			timing_lbl = lv_label_create(lv_layer_top(), NULL);
+
+		char timing[64];
+		u32 blur = gui_frost_blur_us();
+		s_printf(timing, "TEMP: %d FPS, blur %d.%02d ms", fps, blur / 1000, blur % 1000 / 10);
+		lv_label_set_text(timing_lbl, timing);
+		lv_obj_align(timing_lbl, NULL, LV_ALIGN_CENTER, 0, 0);
 	}
 
 	fps_last_ms = now_ms;

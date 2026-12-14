@@ -24,6 +24,18 @@
  * panels to draw. Returns false if there is no frame. */
 bool gui_frost_capture(u32 frame);
 
+/* For the display path: the layer to composite under the UI instead of the
+ * wallpaper 'frame'. While a frosted object covers the screen that is a blur
+ * of it, and its size is stored. Otherwise it's the frame itself. */
+u32 gui_frost_backdrop(u32 frame, u32 *width, u32 *height);
+
+/* TEMPORARY: average time of one backdrop blur since the last call, 0 if there
+ * was none. */
+u32 gui_frost_blur_us(void);
+
+/* Before the wallpaper layer goes away. */
+void gui_frost_backdrop_off(void);
+
 /* Strength 0 - 10, 0 is off. Starts or stops following the wallpaper. */
 void gui_frost_set_strength(u32 strength);
 

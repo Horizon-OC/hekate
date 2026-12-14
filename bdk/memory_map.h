@@ -73,6 +73,10 @@
 
 // VIC downscaled wallpaper for frosted glass. Uncached like the ones above.
 #define WP_SMALL_ADDR 0xF8100000
+#define WP_BLUR_ADDR  0xF8200000 // Second image for the VIC blur passes.
+
+// VIC filter coefficient tables.
+#define VIC_FILTER_ADDR 0xF8300000
 
 // Animated wallpaper. Shares the RAM disk, so only one of the two is in use.
 #define WP_ARENA_ADDR  0x96000000 // AV1 decoder memory.

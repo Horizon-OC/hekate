@@ -59,10 +59,14 @@ typedef struct _vic_surface_t
 } vic_surface_t;
 
 void vic_set_surface(const vic_surface_t *sfc);
-void vic_set_sources(u32 ui_buf, u32 bg_buf);
+void vic_set_sources(u32 ui_buf, u32 bg_buf, u32 bg_w, u32 bg_h);
 int  vic_wait_idle();
 int  vic_compose();
-int  vic_scale(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h);
+#define VIC_FILTER_WORDS (520 * 4) // Size of a filter coefficient table.
+
+int  vic_resize_begin();
+int  vic_resize(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32 filter);
+int  vic_resize_end();
 int  vic_wait_idle_poll(void (*service)(void));
 int  vic_compose_poll(void (*service)(void));
 int  vic_init();

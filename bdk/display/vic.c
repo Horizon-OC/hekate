@@ -87,6 +87,7 @@ void cpu0_dcache_clean(u32 start, u32 len);
 /* Surface Cache registers. */
 #define VIC_SC_PRAMBASE                        0x14000
 #define VIC_SC_PRAMSIZE                        0x14100
+#define VIC_SC_FILTER_BASADR                   0x14F00 // Filter coefficient table.
 #define VIC_SC_SFC0_BASE_LUMA(n)               (0x14300 + (n) * 0x100)
 
 /* Blending Output registers. */
@@ -120,6 +121,8 @@ void cpu0_dcache_clean(u32 start, u32 len);
 #define RECT_BOTTOM(n) (((n) - 1) << 16)
 
 #define FORMAT_PROGRESSIVE 0
+#define FILTER_BILINEAR    1
+#define FILTER_10TAP       3
 #define SOFT_CLAMP_MIN     0
 #define SOFT_CLAMP_MAX     0x3FFu
 #define ALPHA_1_0          0x3FFu
@@ -399,6 +402,26 @@ static bool vic_layered;
 static u32 vic_dst_buf;
 static u32 vic_ui_buf;
 static u32 vic_bg_buf;
+static u32 vic_width, vic_height;
+static u32 vic_bg_w, vic_bg_h;
+
+static vic_config_t vic_resize_cfg;
+static u32 vic_resize_filter;
+static bool vic_resize_loaded;
+
+static void _vic_slot_source(u32 slot, u32 width, u32 height)
+{
+	u32 filter = (width != vic_width) ? FILTER_BILINEAR : 0;
+
+	vic_cfg.slots[slot].slot_cfg.SourceRectRight       = (width  - 1) << 16;
+	vic_cfg.slots[slot].slot_cfg.SourceRectBottom      = (height - 1) << 16;
+	vic_cfg.slots[slot].slot_cfg.FilterLengthX         = filter;
+	vic_cfg.slots[slot].slot_cfg.FilterLengthY         = filter;
+	vic_cfg.slots[slot].slot_sfc_cfg.SlotSurfaceWidth  = width  - 1;
+	vic_cfg.slots[slot].slot_sfc_cfg.SlotSurfaceHeight = height - 1;
+	vic_cfg.slots[slot].slot_sfc_cfg.SlotLumaWidth     = width  - 1;
+	vic_cfg.slots[slot].slot_sfc_cfg.SlotLumaHeight    = height - 1;
+}
 
 #define BLEND_ALPHA_K1(n)        ((u64)(n) << 0)
 #define BLEND_SRC_FACT_C(n)      ((u64)(n) << 32)
@@ -552,6 +575,8 @@ void vic_set_surface(const vic_surface_t *sfc)
 	vic_dst_buf  = dst_buf;
 	vic_ui_buf   = src_buf;
 	vic_bg_buf   = 0;
+	vic_width    = width;
+	vic_height   = height;
 	vic_cfg.slots[1].slot_cfg.SlotEnable = 0;
 
 	_vic_load_config(0xFFFFFFF0);
@@ -569,13 +594,15 @@ void vic_set_surface(const vic_surface_t *sfc)
 	vic_wait_idle();
 }
 
-void vic_set_sources(u32 ui_buf, u32 bg_buf)
+/* bg_w x bg_h is the size of the background, which is scaled to the screen. */
+void vic_set_sources(u32 ui_buf, u32 bg_buf, u32 bg_w, u32 bg_h)
 {
 	bool layered = bg_buf != 0;
+	bool resized = layered && (bg_w != vic_bg_w || bg_h != vic_bg_h);
 
-	if (layered != vic_layered)
+	if (layered != vic_layered || resized)
 	{
-		if (layered)
+		if (layered && !vic_layered)
 		{
 			const u64 blend = BLEND_ALPHA_K1(ALPHA_1_0) |
 							  BLEND_SRC_FACT_C(SRC_FACT_C_K1_TIMES_SRC) |
@@ -588,10 +615,18 @@ void vic_set_sources(u32 ui_buf, u32 bg_buf)
 			vic_cfg.slots[0].slot_cfg.ConstantAlpha       = 0;
 			memcpy(vic_cfg.slots[0].blendingSlotStruct, &blend, sizeof(blend));
 		}
-		else
+		else if (!layered)
 		{
+			_vic_slot_source(1, vic_width, vic_height);
 			vic_cfg.slots[0] = vic_cfg.slots[1];
 			vic_cfg.slots[1].slot_cfg.SlotEnable = 0;
+		}
+
+		if (layered)
+		{
+			_vic_slot_source(1, bg_w, bg_h);
+			vic_bg_w = bg_w;
+			vic_bg_h = bg_h;
 		}
 
 		vic_layered = layered;
@@ -631,19 +666,24 @@ static void _vic_set_buffers(u32 src0, u32 src1, u32 dst)
 	_vic_write_priv(VIC_BL_CONFIG, SLOTMASK(0x1F) | PROCESS_CFG_STRUCT_TRIGGER | SUBPARTITION_MODE);
 }
 
-/* Resize of a 32 bit pitch surface, between compositions. The
- * composing setup is put back afterwards. Buffers must be 256 byte aligned
- * and not cached by the caller. */
-int vic_scale(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h)
-{
-	static vic_config_t saved;
+static vic_config_t vic_saved_cfg;
 
+int vic_resize_begin()
+{
 	if (vic_wait_idle())
 		return 1;
 
-	memcpy(&saved, &vic_cfg, sizeof(vic_config_t));
-	memset(&vic_cfg, 0, sizeof(vic_config_t));
+	memcpy(&vic_saved_cfg, &vic_cfg, sizeof(vic_config_t));
+	vic_resize_loaded = false;
 
+	return 0;
+}
+
+int vic_resize(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32 filter)
+{
+	u32 taps = filter ? FILTER_10TAP : FILTER_BILINEAR;
+
+	memset(&vic_cfg, 0, sizeof(vic_config_t));
 	vic_cfg.out_sfc_cfg.OutPixelFormat   = VIC_PIX_FORMAT_X8R8G8B8;
 	vic_cfg.out_sfc_cfg.OutBlkKind       = BLK_KIND_PITCH;
 	vic_cfg.out_sfc_cfg.OutSurfaceWidth  = dst_w - 1;
@@ -660,6 +700,8 @@ int vic_scale(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h)
 	slot->PlanarAlpha      = ALPHA_1_0;
 	slot->ConstantAlpha    = 1;
 	slot->FrameFormat      = FORMAT_PROGRESSIVE;
+	slot->FilterLengthX    = taps; // 0 is nearest neighbor.
+	slot->FilterLengthY    = taps;
 	slot->SourceRectRight  = (src_w - 1) << 16;
 	slot->SourceRectBottom = (src_h - 1) << 16;
 	slot->DestRectRight    = dst_w - 1;
@@ -674,19 +716,32 @@ int vic_scale(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h)
 	sfc->SlotLumaWidth     = src_w - 1;
 	sfc->SlotLumaHeight    = src_h - 1;
 
-	_vic_load_config(0xFFFFFFF0);
+	if (!vic_resize_loaded || filter != vic_resize_filter || memcmp(&vic_cfg, &vic_resize_cfg, sizeof(vic_config_t)))
+	{
+		memcpy(&vic_resize_cfg, &vic_cfg, sizeof(vic_config_t));
+		vic_resize_filter = filter;
+		vic_resize_loaded = true;
+
+		_vic_load_config(0xFFFFFFF0);
+		if (filter)
+			_vic_write_priv(VIC_SC_FILTER_BASADR, filter >> 8);
+	}
 	_vic_set_buffers(src, 0, dst);
 
 	int res = vic_wait_idle();
 	_vic_write_priv(VIC_FC_COMPOSE, COMPOSE_START);
 	res |= vic_wait_idle();
 
-	memcpy(&vic_cfg, &saved, sizeof(vic_config_t));
+	return res;
+}
+
+int vic_resize_end()
+{
+	memcpy(&vic_cfg, &vic_saved_cfg, sizeof(vic_config_t));
 	_vic_load_config(vic_layered ? 0xFFFFFF01 : 0xFFFFFFF0);
 	_vic_set_buffers(vic_ui_buf, vic_layered ? vic_bg_buf : 0, vic_dst_buf);
-	res |= vic_wait_idle();
 
-	return res;
+	return vic_wait_idle();
 }
 
 int vic_wait_idle_poll(void (*service)(void))
