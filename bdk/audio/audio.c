@@ -426,6 +426,7 @@ static void _admaif_tx_stop(void);
 #define EXT_RATE 48000u
 
 static u32 _rs_phase = 0;
+static u32 _rs_fill = 0;
 static s16 _rs_prev[2];
 static s16 *_rs_buf = NULL;
 
@@ -520,6 +521,7 @@ bool audio_stream_start(void) {
 
     memset(_adma_ring, 0, sizeof(_adma_ring));
     _rs_phase = 0;
+    _rs_fill = 0;
     _rs_prev[0] = _rs_prev[1] = 0;
     if (!_stream_begin(_adma_ring, ADMA_HALF_BYTES, 2u))
         return false;
@@ -546,13 +548,13 @@ u32 audio_stream_put(const s16 *samples, u32 frames) {
     s16 *half = &_adma_ring[_stream_next * ADMA_HALF_SAMPLES];
     if (_ext_resample()) {
         u32 step = (u32)(((u64)_rate << 16) / EXT_RATE);
-        u32 out = 0;
+        u32 out = _rs_fill;
         n = 0;
         while (n < frames && out < AUDIO_STREAM_HALF_FRAMES) {
             const s16 *cur = &samples[n * 2u];
             while (out < AUDIO_STREAM_HALF_FRAMES && _rs_phase < 0x10000u) {
                 for (u32 c = 0; c < 2; c++)
-                    half[out * 2u + c] = (s16)(_rs_prev[c] + (((s32)cur[c] - _rs_prev[c]) * (s32)_rs_phase >> 16));
+                    half[out * 2u + c] = (s16)(_rs_prev[c] + (((s32)cur[c] - _rs_prev[c]) * (s32)(_rs_phase >> 6) >> 10));
                 out++;
                 _rs_phase += step;
             }
@@ -563,7 +565,12 @@ u32 audio_stream_put(const s16 *samples, u32 frames) {
             _rs_prev[1] = cur[1];
             n++;
         }
-        memset(half + out * 2u, 0, (AUDIO_STREAM_HALF_FRAMES - out) * 4u);
+        if (out < AUDIO_STREAM_HALF_FRAMES) {
+            _rs_fill = out;
+            bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+            return n;
+        }
+        _rs_fill = 0;
     } else {
         n = MIN(frames, AUDIO_STREAM_HALF_FRAMES);
         memcpy(half, samples, n * 4u);
@@ -892,14 +899,14 @@ static bool _bgm_begin(void)
             s16 *dst = (s16 *)ALIGN((u32)raw, 128);
             const s16 *in = (const s16 *)_bgm_src;
             u32 step = (u32)(((u64)_rate << 16) / EXT_RATE);
-            u32 pos = 0;
+            u64 pos = 0;
             for (u32 i = 0; i < ofr; i++, pos += step) {
-                u32 a = pos >> 16, f = pos & 0xFFFFu;
+                u32 a = (u32)(pos >> 16), f = (u32)pos & 0xFFFFu;
                 u32 b = (a + 1 < frames) ? a + 1 : a;
                 if (a >= frames)
                     a = b = frames - 1;
                 for (u32 c = 0; c < 2; c++)
-                    dst[i * 2u + c] = (s16)(in[a * 2u + c] + (((s32)in[b * 2u + c] - in[a * 2u + c]) * (s32)f >> 16));
+                    dst[i * 2u + c] = (s16)(in[a * 2u + c] + (((s32)in[b * 2u + c] - in[a * 2u + c]) * (s32)(f >> 6) >> 10));
             }
             src = dst;
             len = ofr * 4u;

@@ -652,6 +652,7 @@ static void _fm_pb_task(void *unused)
 		return;
 	}
 
+again:
 	if (fm_pb_pend == 0 && fm_pb_remaining > 0)
 	{
 		u32 to_read = fm_pb_remaining;
@@ -716,6 +717,9 @@ static void _fm_pb_task(void *unused)
 			u32 n = audio_stream_put(fm_pb_pcm + fm_pb_off * 2, fm_pb_pend);
 			fm_pb_off += n;
 			fm_pb_pend -= n;
+
+			if (!fm_pb_pend && fm_pb_remaining && audio_stream_ready())
+				goto again;
 		}
 		else if (!fm_pb_stall_since)
 		{
