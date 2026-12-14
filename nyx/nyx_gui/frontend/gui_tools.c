@@ -1732,8 +1732,10 @@ static void _create_tab_tools_arc_rcm_pkg12(lv_theme_t *th, lv_obj_t *parent)
 		autorcm_btn = NULL;
 
 		s_printf(txt_buf,
-			"Updates or rests a Picofly modchip. \n"
-			"#FF8000 AutoRCM is unavailable because this unit is patched.#");
+			"Updates, rolls back or resets a Picofly modchip.\n"
+			"#FF8000 AutoRCM is unavailable because this unit is patched.#\n"
+			"#C7EA46 Firmware updates are read from update.bin in the root#\n"
+			"#C7EA46 of the SD card.#");
 	} else {
 		lv_label_set_text(label_btn, SYMBOL_REFRESH"  AutoRCM #00FFC9   ON #");
 		lv_btn_set_action(btn3, LV_BTN_ACTION_CLICK, _create_mbox_autorcm_status);
