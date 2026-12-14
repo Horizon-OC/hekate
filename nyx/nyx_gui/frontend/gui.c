@@ -620,6 +620,12 @@ static bool _fts_touch_read(lv_indev_data_t *data)
 	return false; // No buffering so no more data read.
 }
 
+static void _controllers_menu_task(void *unused)
+{
+	(void)unused;
+	gui_bt_pair_menu_toggle();
+}
+
 static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 {
 	if (n_cfg.jc_disable && !gui_bt_pair_active())
@@ -665,6 +671,12 @@ static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 		return false;
 	}
 
+	// Open or close the Controllers menu. Not from here: it creates objects.
+	static bool plus_held = false;
+	if (jc_pad->plus && !plus_held)
+		lv_task_once(lv_task_create(_controllers_menu_task, 0, LV_TASK_PRIO_MID, NULL));
+	plus_held = jc_pad->plus;
+
 	// Calibrate left stick.
 	if (jc_drv_ctx.calibration_step != JC_CAL_MAX_STEPS)
 	{
@@ -696,7 +708,7 @@ static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 
 		if (jc_drv_ctx.calibration_step != JC_CAL_MAX_STEPS)
 		{
-			if (jc_pad->plus || jc_pad->minus)
+			if (jc_pad->minus)
 				goto handle_console;
 
 			if (console_enabled)
@@ -721,7 +733,7 @@ static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 		data->state = LV_INDEV_STATE_REL;
 
 	// Enable console.
-	if (jc_pad->plus || jc_pad->minus)
+	if (jc_pad->minus)
 	{
 handle_console:
 		if (((u32)get_tmr_ms() - jc_drv_ctx.console_timeout) > 1000)
@@ -732,7 +744,7 @@ handle_console:
 				console_enabled = true;
 				gfx_con_getpos(&gfx_con.savedx, &gfx_con.savedy, &gfx_con.savedcol);
 				gfx_con_setpos(964, 630, GFX_COL_AUTO);
-				gfx_printf("Press -/+ to close");
+				gfx_printf("Press - to close");
 				gfx_con_setpos(gfx_con.savedx, gfx_con.savedy, gfx_con.savedcol);
 			}
 			else
@@ -1454,6 +1466,13 @@ static lv_res_t _unlock_btnm_action(lv_obj_t *btnm, const char *txt)
 	// Insert the pressed key's digit
 	lv_ta_set_cursor_pos(pw_area, LV_TA_CURSOR_LAST);
 	lv_ta_add_text(pw_area, txt);
+
+	return LV_RES_OK;
+}
+
+static lv_res_t _controllers_action(lv_obj_t *btn)
+{
+	gui_bt_pair_menu_toggle();
 
 	return LV_RES_OK;
 }
@@ -2625,6 +2644,10 @@ static void _create_tab_home(lv_theme_t *th, lv_obj_t *parent)
 
 	_create_text_button(th, NULL, btn_reload, SYMBOL_REFRESH" Reload", _create_mbox_reload);
 	lv_obj_align(btn_reload, btn_reboot, LV_ALIGN_OUT_LEFT_MID, 0, 0);
+
+	lv_obj_t *btn_controllers = lv_btn_create(parent, NULL);
+	_create_text_button(th, NULL, btn_controllers, "+ Controllers", _controllers_action);
+	lv_obj_align(btn_controllers, btn_reload, LV_ALIGN_OUT_LEFT_MID, 0, 0);
 }
 
 static lv_res_t _save_options_action(lv_obj_t *btn)
@@ -3029,6 +3052,12 @@ static void _joycon_boot_init(void *unused)
 	jc_init_hw();
 }
 
+static void _bt_keys_boot_sync(void *unused)
+{
+	(void)unused;
+	gui_bt_pair_sync_keys();
+}
+
 void nyx_load_and_run()
 {
 	memset(&system_tasks, 0, sizeof(system_maintenance_tasks_t));
@@ -3049,6 +3078,9 @@ void nyx_load_and_run()
 		lv_task_t *task_jc_init_hw = lv_task_create(_joycon_boot_init, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL);
 		lv_task_once(task_jc_init_hw);
 	}
+	// Once the Joy-Cons had time to connect.
+	lv_task_t *task_bt_keys = lv_task_create(_bt_keys_boot_sync, 5000, LV_TASK_PRIO_LOWEST, NULL);
+	lv_task_once(task_bt_keys);
 	lv_indev_drv_t indev_drv_jc;
 	lv_indev_drv_init(&indev_drv_jc);
 	indev_drv_jc.type = LV_INDEV_TYPE_POINTER;

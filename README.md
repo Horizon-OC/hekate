@@ -21,7 +21,7 @@ It contains:
    - Background music
    - Audio is also supported in the dock via HDA driver
  - Animated wallpaper
-   - Uncompressed NXV (MAX 24-28fps) or AV1 via dav1d (use multiple cores, OC to 1581-1963mhz reccomended for 60fps)
+   - Uncompressed NXV (MAX 24-28fps) or AV1 via dav1d
 
 # hekate - Nyx
 

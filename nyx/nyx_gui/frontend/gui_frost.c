@@ -54,6 +54,15 @@ typedef struct
 static ct_slot_t *ct;
 static u32 ct_next;
 
+static lv_area_t ct_redo;
+static bool ct_redo_due;
+
+static void _redo(void *unused)
+{
+	ct_redo_due = false;
+	lv_inv_area(&ct_redo);
+}
+
 // Scratch rows.
 static u32 sp_c[FS_W + FS_PAD];
 static u32 up_c[FS_W * FS_SCALE + 2 * FS_SCALE + FS_PAD];
@@ -420,6 +429,12 @@ static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16
 	{
 		if (!slot)
 		{
+			if (!ct_redo_due)
+			{
+				ct_redo = *coords;
+				ct_redo_due = true;
+				lv_task_once(lv_task_create(_redo, 0, LV_TASK_PRIO_HIGH, NULL));
+			}
 			_fill_hole(coords, mask, radius);
 			return;
 		}

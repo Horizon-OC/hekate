@@ -1,14 +1,27 @@
 /*
- * Minimal Bluetooth Classic HID host for Nintendo controllers.
- * HCI over UART-D, L2CAP HID control/interrupt channels and SSP pairing.
- * One controller at a time; all operation is polled.
+ * Copyright (c) 2026 Baptiste. M.
+ * Copyright (c) 2026 Souldbminer
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms and conditions of the GNU General Public License,
+ * version 2, as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
+
 #ifndef _BT_H_
 #define _BT_H_
 
 #include <utils/types.h>
 
 #define BT_DEV_MAX 8
+#define BT_LINK_MAX 2
 
 typedef enum {
     BT_OFF,
@@ -58,7 +71,10 @@ bool gui_bt_connect(u32 idx);
 gui_bt_state_t gui_bt_state(void);
 u32 gui_bt_dev_count(void);
 const gui_bt_dev_t *gui_bt_dev(u32 idx);
-int gui_bt_connected(void);
-const gui_bt_pad_state_t *gui_bt_pad(void);
+
+bool gui_bt_linked(const u8 *addr);
+gui_bt_state_t gui_bt_link_state(u32 i);
+const gui_bt_dev_t *gui_bt_link_dev(u32 i);
+const gui_bt_pad_state_t *gui_bt_link_pad(u32 i);
 
 #endif

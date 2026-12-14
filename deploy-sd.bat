@@ -39,6 +39,12 @@ if errorlevel 1 (
     exit /b 1
 )
 
+set "BTPATCH=%ROOT%thirdparty\bcm4356\BCM4356A3.hcd"
+if exist "%BTPATCH%" (
+    echo Copying the Bluetooth firmware patch to %SD%\bootloader\sys...
+    copy /y "%BTPATCH%" "%SD%\bootloader\sys\BCM4356A3.hcd" >nul
+)
+
 echo.
 echo Deploy complete.
 echo   %SD%\payload.bin

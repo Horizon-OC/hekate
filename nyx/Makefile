@@ -49,7 +49,7 @@ CPU0_NAMES += actmon audio hda clock di vic i2c timer gpio pinmux pmc se smmu ts
 
 CPU0_NAMES += btn dirlist ini util sprintf hos pkg1 pkg2
 
-CPU0_NAMES += diskio ff ffunicode ffsystem blz bt gui_bt_pair \
+CPU0_NAMES += diskio ff ffunicode ffsystem blz bt bt_keys gui_bt_pair \
 		lv_group lv_indev lv_obj lv_refr lv_style lv_vdb \
 		lv_draw lv_draw_rbasic lv_draw_vbasic lv_draw_arc lv_draw_img \
 		lv_draw_label lv_draw_line lv_draw_rect lv_draw_triangle \
