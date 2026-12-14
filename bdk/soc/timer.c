@@ -74,10 +74,17 @@ void usleep(u32 us)
 }
 
 // Instruction wait loop. Each loop is 3 cycles (SUBS+BGT). Usage: isleep(ILOOP(instr)). Base 408MHz: 7.35ns.
+#ifdef __aarch64__
+void isleep(u32 is)
+{
+	asm volatile("0: subs %w[is_cnt], %w[is_cnt], #1; b.gt 0b" : [is_cnt] "+r" (is) :: "cc");
+}
+#else
 void __attribute__((target("arm"))) isleep(u32 is)
 {
 	asm volatile( "0:" "SUBS %[is_cnt], #1;" "BGT 0b;" : [is_cnt] "+r" (is));
 }
+#endif
 
 void timer_usleep(u32 us)
 {

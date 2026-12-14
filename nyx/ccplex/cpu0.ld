@@ -20,9 +20,9 @@ SECTIONS
 {
     . = 0x84000000; /* CPU0_IMG_BASE */
     .text : { KEEP(*(.text.entry)) *(.text*) *(.rodata*) }
-    .data : { *(.data*) }
-    .bss (NOLOAD) : { __bss_start = .; *(.bss*) *(COMMON); __bss_end = .; }
+    .data : { *(.data*) *(.got*) }
+    .bss (NOLOAD) : ALIGN(16) { __bss_start = .; *(.bss*) *(COMMON); . = ALIGN(16); __bss_end = .; }
 
     ASSERT(. <= 0x84800000, "CPU0 image is bigger than its 8 MiB")
-    /DISCARD/ : { *(.comment) *(.note*) *(.ARM.*) }
+    /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

@@ -164,19 +164,19 @@ void heap_set(heap_t *heap)
 	memcpy(&_heap, heap, sizeof(heap_t));
 }
 
-void *malloc(u32 size)
+void *malloc(heap_size_t size)
 {
 	return _heap_alloc(size);
 }
 
-void *zalloc(u32 size)
+void *zalloc(heap_size_t size)
 {
 	void *buf = (void *)_heap_alloc(size);
-	memset(buf, 0, ALIGN(size, sizeof(hnode_t))); // Clear the aligned size.
+	memset(buf, 0, ALIGN((u32)size, sizeof(hnode_t))); // Clear the aligned size.
 	return buf;
 }
 
-void *calloc(u32 num, u32 size)
+void *calloc(heap_size_t num, heap_size_t size)
 {
 	return zalloc(num * size);
 }

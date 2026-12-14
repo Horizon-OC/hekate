@@ -171,12 +171,12 @@ char *strchr(const char *s, int c)
 
 void irq_disable_cpu_irq_exceptions(void)
 {
-    __asm__ volatile("cpsid if" ::: "memory");
+    __asm__ volatile("msr daifset, #3" ::: "memory");
 }
 
 void irq_enable_cpu_irq_exceptions(void)
 {
-    __asm__ volatile("cpsie if" ::: "memory");
+    __asm__ volatile("msr daifclr, #3" ::: "memory");
 }
 
 void __assert_func(const char *file, int line, const char *func, const char *expr)

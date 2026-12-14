@@ -59,7 +59,7 @@ typedef union {
         MEM_UNIT d_size: 31;    //Size of the data
     };
     MEM_UNIT header;            //The header (used + d_size)
-    MEM_UNIT align[8];          //Align header size to MEM_UNIT * 8 bytes
+    MEM_UNIT align[32 / sizeof(MEM_UNIT)]; //Align header size to 32 bytes
 } lv_mem_header_t;
 
 static_assert(sizeof(lv_mem_header_t) == 32, "Node header must be 32 bytes!");

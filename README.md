@@ -8,7 +8,7 @@ It contains:
  - Bluetooth support
  - Seamless UX
  - Frosted glass
- - Extremely fast Nyx (Nyx now runs on CPU0 instead of BPMP)
+ - Extremely fast Nyx (Nyx now runs on AArch64 A57 CPU instead of BPMP (ARM7TDMI)
    - CPU0@1020MHz instead of BPMP@589MHz (~10x faster)
    - CL-DVFS is also initialized for proper CPU behavior inside Nyx
    - NEON is also used

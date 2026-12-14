@@ -27,7 +27,11 @@ typedef short SHORT;
 typedef int s32;
 typedef int INT;
 typedef int bool;
+#ifdef __aarch64__
+typedef int LONG; // long is 8 bytes there, FatFs needs 4.
+#else
 typedef long LONG;
+#endif
 typedef long long int s64;
 
 typedef unsigned char u8;
@@ -37,7 +41,11 @@ typedef unsigned short WORD;
 typedef unsigned short WCHAR;
 typedef unsigned int u32;
 typedef unsigned int UINT;
+#ifdef __aarch64__
+typedef unsigned int DWORD;
+#else
 typedef unsigned long DWORD;
+#endif
 typedef unsigned long long QWORD;
 typedef unsigned long long int u64;
 

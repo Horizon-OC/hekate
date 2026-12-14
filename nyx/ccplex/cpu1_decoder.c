@@ -59,8 +59,6 @@ typedef struct _cpu1_shared_t
 static cpu1_shared_t cpu1;
 static bool cpu1_powered = false;
 
-u32 cpu1_ttbr0 __attribute__((aligned(64)));
-
 extern u8 _start[];
 void __attribute__((noreturn)) cpu1_offline(); // cpu0_start.S
 void nyxdec_wait();
@@ -78,7 +76,7 @@ typedef struct _block_t
 	u32 size; // Payload bytes.
 	u32 used;
 	struct _block_t *prev;
-	u8 pad[POOL_ALIGN - 12];
+	u8 pad[POOL_ALIGN - 8 - sizeof(void *)];
 } block_t;
 
 static block_t *_next_block(block_t *b)
@@ -254,8 +252,8 @@ int *__errno()
 
 static u32 _core()
 {
-	u32 mpidr;
-	__asm__ volatile("mrc p15, 0, %0, c0, c0, 5" : "=r"(mpidr));
+	u64 mpidr;
+	__asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
 	return mpidr & 3;
 }
 
@@ -453,13 +451,9 @@ bool cpu1_decoder_start(const u8 *ivf, u32 size)
 	cpu1.ivf = ivf;
 	cpu1.size = size;
 
-	u32 ttbr;
-	__asm__ volatile("mrc p15, 0, %0, c2, c0, 0" : "=r"(ttbr));
-	cpu1_ttbr0 = (ttbr & ~0x7Fu) | 0x4A;
-	__asm__ volatile("mcr p15, 0, %0, c7, c10, 1" :: "r"(&cpu1_ttbr0) : "memory"); // Clean to DRAM.
+	SB(SB_AA64_RESET_LOW)  = (u32)(uptr)_start | SB_AA64_RST_AARCH64_MODE_EN;
+	SB(SB_AA64_RESET_HIGH) = 0;
 	_dsb();
-
-	EXCP_VEC(EVP_CPU_RESET_VECTOR) = (u32)_start;
 	cpu1_powered = true;
 	for (u32 i = 0; i < CORES; i++)
 	{

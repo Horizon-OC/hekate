@@ -19,41 +19,13 @@
 
 #include "cpu0_mbox.h"
 
-#define SCTLR_M   (1u << 0)
-#define SCTLR_C   (1u << 2)
-#define SCTLR_I   (1u << 12)
-
-static unsigned int cpu0_ttb[4096] __attribute__((aligned(16384)));
-
-static inline unsigned int rd_sctlr(void)
-{
-    unsigned int v;
-    __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(v));
-    return v;
-}
-
-static inline void wr_sctlr(unsigned int v)
-{
-    __asm__ volatile("mcr p15, 0, %0, c1, c0, 0" :: "r"(v) : "memory");
-}
-
 static inline void dsb(void) { __asm__ volatile("dsb sy" ::: "memory"); }
-static inline void isb(void) { __asm__ volatile("isb sy" ::: "memory"); }
-
-static inline void dccmvac(unsigned int a)
-{
-    __asm__ volatile("mcr p15, 0, %0, c7, c10, 1" :: "r"(a) : "memory");
-}
-
-static inline void dccisw(unsigned int v)
-{
-    __asm__ volatile("mcr p15, 0, %0, c7, c14, 2" :: "r"(v) : "memory");
-}
+static inline void isb(void) { __asm__ volatile("isb" ::: "memory"); }
 
 static inline void clean_range(unsigned int start, unsigned int len)
 {
-    for (unsigned int a = start & ~63u; a < start + len; a += 64)
-        dccmvac(a);
+    for (unsigned long a = start & ~63u; a < (unsigned long)start + len; a += 64)
+        __asm__ volatile("dc cvac, %0" :: "r"(a) : "memory");
     dsb();
 }
 
@@ -67,8 +39,8 @@ static inline unsigned int ceil_log2(unsigned int v)
 
 static inline void clean_inval_dcache_all(void)
 {
-    unsigned int clidr;
-    __asm__ volatile("mrc p15, 1, %0, c0, c0, 1" : "=r"(clidr));
+    unsigned long clidr;
+    __asm__ volatile("mrs %0, clidr_el1" : "=r"(clidr));
     unsigned int loc = (clidr >> 24) & 7;
 
     for (unsigned int lvl = 0; lvl < loc; lvl++)
@@ -77,11 +49,11 @@ static inline void clean_inval_dcache_all(void)
         if (ctype < 2)
             continue;
 
-        __asm__ volatile("mcr p15, 2, %0, c0, c0, 0" :: "r"(lvl << 1)); /* CSSELR */
+        __asm__ volatile("msr csselr_el1, %0" :: "r"((unsigned long)(lvl << 1)));
         isb();
 
-        unsigned int ccsidr;
-        __asm__ volatile("mrc p15, 1, %0, c0, c0, 0" : "=r"(ccsidr));
+        unsigned long ccsidr;
+        __asm__ volatile("mrs %0, ccsidr_el1" : "=r"(ccsidr));
         unsigned int line_log2 = (ccsidr & 7) + 4;
         unsigned int ways = ((ccsidr >> 3) & 0x3FF) + 1;
         unsigned int sets = ((ccsidr >> 13) & 0x7FFF) + 1;
@@ -89,48 +61,17 @@ static inline void clean_inval_dcache_all(void)
 
         for (unsigned int set = 0; set < sets; set++)
             for (unsigned int way = 0; way < ways; way++)
-                dccisw((way << way_shift) | (set << line_log2) | (lvl << 1));
+            {
+                unsigned long sw = (way << way_shift) | (set << line_log2) | (lvl << 1);
+                __asm__ volatile("dc cisw, %0" :: "r"(sw) : "memory");
+            }
     }
     dsb();
 }
 
-/* 1:1 map: DRAM cacheable, DMA-shared memory not cacheable, the rest device. */
-static inline void build_ttb(void)
-{
-    for (unsigned int i = 0; i < 4096; i++)
-    {
-        unsigned int base = i << 20;
-        if (i >= 0xF5Au || i == 0x400u)
-            /* Framebuffers, USB buffers and IRAM: drivers hand these to DMA engines
-             * without cache maintenance, so they are Normal non-cacheable. */
-            cpu0_ttb[i] = base | 0x11C02u;
-        else if (i >= 2048u)
-            cpu0_ttb[i] = base | 0x11C0Eu;  /* Normal, WB WA, shareable, AP full */
-        else
-            cpu0_ttb[i] = base | 0x00C12u;  /* Device nGnRnE, XN                 */
-    }
-}
+extern unsigned long long cpu0_ttb_l1[4];
 
-static inline void mmu_on(void)
-{
-    build_ttb();
-    dsb();
-
-    __asm__ volatile("mcr p15, 0, %0, c8, c7, 0" :: "r"(0) : "memory"); /* TLBIALL */
-    __asm__ volatile("mcr p15, 0, %0, c7, c5, 0" :: "r"(0) : "memory"); /* ICIALLU */
-    __asm__ volatile("mcr p15, 0, %0, c7, c5, 6" :: "r"(0) : "memory"); /* BPIALL  */
-    clean_inval_dcache_all();
-    isb();
-
-    __asm__ volatile("mcr p15, 0, %0, c2, c0, 2" :: "r"(0)); /* TTBCR*/
-    __asm__ volatile("mcr p15, 0, %0, c3, c0, 0" :: "r"(1)); /* DACR */
-    __asm__ volatile("mcr p15, 0, %0, c2, c0, 0" :: "r"((unsigned int)cpu0_ttb | 0x09u)); /* TTBR0, WB WA */
-    dsb();
-    isb();
-
-    wr_sctlr(rd_sctlr() | SCTLR_M | SCTLR_C | SCTLR_I);
-    isb();
-}
+void cpu0_mmu_enable(const unsigned long long *l1); // cpu0_start.S
 
 #define CPU0_TMR_TIMERUS_CNTR  0x60005010u
 

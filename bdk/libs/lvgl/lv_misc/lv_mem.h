@@ -39,6 +39,10 @@ extern "C" {
 # endif
 #endif
 
+#ifdef __aarch64__
+#define LV_MEM_ENV64
+#endif
+
 /**********************
  *      TYPEDEFS
  **********************/

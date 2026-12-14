@@ -24,6 +24,56 @@
 
 #define MBOX ((cpu0_mbox_t *)CPU0_MBOX_ADDR)
 
+#define TTE_BLOCK   0x1ull
+#define TTE_TABLE   0x3ull
+#define TTE_ATTR(n) ((unsigned long long)(n) << 2)
+#define TTE_INNER   (3ull << 8)  // Inner shareable.
+#define TTE_AF      (1ull << 10)
+#define TTE_XN      (1ull << 54)
+
+#define BLOCK_SZ    0x200000ull  // 2MB.
+
+enum { ATTR_DEVICE, ATTR_CACHED, ATTR_UNCACHED }; // As in MAIR.
+
+unsigned long long cpu0_ttb_l1[4] __attribute__((aligned(64)));
+static unsigned long long cpu0_ttb_l2[4][512] __attribute__((aligned(4096)));
+
+static void _build_ttb(void)
+{
+    unsigned long long *l2 = &cpu0_ttb_l2[0][0];
+
+    for (unsigned int i = 0; i < 4 * 512; i++)
+    {
+        unsigned long long base = i * BLOCK_SZ;
+        unsigned long long tte  = base | TTE_BLOCK | TTE_AF;
+
+        if (base >= 0xF5A00000ull || base == 0x40000000ull)
+            tte |= TTE_ATTR(ATTR_UNCACHED) | TTE_INNER;
+        else if (base >= 0x80000000ull)
+            tte |= TTE_ATTR(ATTR_CACHED) | TTE_INNER;
+        else
+            tte |= TTE_ATTR(ATTR_DEVICE) | TTE_XN;
+
+        l2[i] = tte;
+    }
+
+    for (unsigned int i = 0; i < 4; i++)
+        cpu0_ttb_l1[i] = (unsigned long)&cpu0_ttb_l2[i][0] | TTE_TABLE;
+}
+
+static void _mmu_on(void)
+{
+    _build_ttb();
+    dsb();
+
+    clean_inval_dcache_all();
+    __asm__ volatile("ic iallu" ::: "memory");
+    dsb();
+    isb();
+
+    cpu0_mmu_enable(cpu0_ttb_l1);
+}
+
 void nyx_cpu0_main(void);
 void hw_display_external_end(void);
 
@@ -87,9 +137,7 @@ void __attribute__((noreturn)) cpu0_fault(unsigned int kind, unsigned int status
 void cpu0_main(void)
 {
 
-    mmu_on();
-    wr_sctlr(rd_sctlr() | (1u << 11));
-    isb();
+    _mmu_on();
     MBOX->magic = CPU0_MBOX_MAGIC;
     _publish();
 

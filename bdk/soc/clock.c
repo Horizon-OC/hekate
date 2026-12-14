@@ -846,6 +846,9 @@ static int _clock_sdmmc_config_clock_host(u32 *pclock, u32 id, u32 clock)
 
 void clock_sdmmc_config_clock_source(u32 *pclock, u32 id, u32 clock)
 {
+	if (id > SDMMC_4)
+		return;
+
 	if (_clock_sdmmc_table[id].clock == clock)
 	{
 		*pclock = _clock_sdmmc_table[id].pclock;
@@ -975,6 +978,9 @@ int clock_sdmmc_is_active(u32 id)
 void clock_sdmmc_enable(u32 id, u32 clock)
 {
 	u32 pclock = 0;
+
+	if (id > SDMMC_4)
+		return;
 
 	// Ease the stress to APB.
 	if (id == SDMMC_1)

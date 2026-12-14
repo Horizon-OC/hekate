@@ -47,9 +47,9 @@ CPU0_NAMES += actmon audio hda clock di vic i2c timer gpio pinmux pmc se smmu ts
 		usbd xusbd usb_descriptors usb_gadget_ums usb_gadget_hid \
 		hw_init mtc_uncompress
 
-CPU0_NAMES += btn dirlist ianos ini util sprintf hos pkg1 pkg2
+CPU0_NAMES += btn dirlist ini util sprintf hos pkg1 pkg2
 
-CPU0_NAMES += diskio ff ffunicode ffsystem elfload elfreloc_arm blz bt gui_bt_pair \
+CPU0_NAMES += diskio ff ffunicode ffsystem blz bt gui_bt_pair \
 		lv_group lv_indev lv_obj lv_refr lv_style lv_vdb \
 		lv_draw lv_draw_rbasic lv_draw_vbasic lv_draw_arc lv_draw_img \
 		lv_draw_label lv_draw_line lv_draw_rect lv_draw_triangle \
@@ -111,10 +111,18 @@ endif
 CPU0_BUILDDIR := ./../build/nyx_cpu0
 CPU0_OBJS := $(addprefix $(CPU0_BUILDDIR)/, $(addsuffix .o, $(CPU0_NAMES)))
 
-CPU0_ARCH := -march=armv7-a -mtune=cortex-a57 -marm -mfpu=neon-vfpv4 -mfloat-abi=softfp
+# CPU0 and the decoder cores run AArch64.
+DEVKITA64 ?= $(DEVKITPRO)/devkitA64
+CPU0_CC      := $(DEVKITA64)/bin/aarch64-none-elf-gcc
+CPU0_OBJCOPY := $(DEVKITA64)/bin/aarch64-none-elf-objcopy
+
+# -mno-outline-atomics: the libgcc helpers expect an OS.
+CPU0_ARCH := -march=armv8-a -mtune=cortex-a57 -mno-outline-atomics
+# The pointer cast warnings are off since every address Nyx uses is below 4GB.
 CPU0_CFLAGS = $(CPU0_ARCH) -Ofast -ffreestanding -fno-builtin -fno-stack-protector -fno-pic \
-		-ffunction-sections -fdata-sections -std=gnu11 \
+		-fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -std=gnu11 \
 		-Wall -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
+		-Wno-pointer-to-int-cast -Wno-int-to-pointer-cast \
 		$(CUSTOMDEFINES) -DNYX_CPU0_IMAGE -DBDK_HW_EXTRA_DEINIT \
 		$(BDKINC) -I../bdk/libs -I../bdk/libs/lvgl -Iccplex -I$(DAV1D_DIR)/include
 CPU0_LDFLAGS = $(CPU0_ARCH) -nostdlib -T ccplex/cpu0.ld -Wl,--gc-sections
@@ -129,11 +137,11 @@ DAV1D_TMPL := cdef_apply_tmpl cdef_tmpl fg_apply_tmpl filmgrain_tmpl ipred_prepa
 		itx_tmpl lf_apply_tmpl loopfilter_tmpl looprestoration_tmpl lr_apply_tmpl mc_tmpl recon_tmpl
 DAV1D_ASM  := itx looprestoration_common msac refmvs cdef filmgrain ipred loopfilter looprestoration mc
 DAV1D_OBJS := $(addprefix $(DAV1D_BUILDDIR)/, $(addsuffix .c.o, $(DAV1D_C) $(DAV1D_TMPL)) \
-		$(addprefix arm/32/, $(addsuffix .S.o, $(DAV1D_ASM))))
+		$(addprefix arm/64/, $(addsuffix .S.o, $(DAV1D_ASM))))
 
 # Allocations are renamed to CPU1's own pool: the Nyx heap is not thread safe.
 DAV1D_CFLAGS = $(CPU0_ARCH) -O3 -std=gnu11 -DNDEBUG -fomit-frame-pointer -fno-stack-protector -fno-pic \
-		-ffunction-sections -fdata-sections -w \
+		-fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -w \
 		-Dmalloc=nyxdec_malloc -Dfree=nyxdec_free -Drealloc=nyxdec_realloc \
 		-Dcalloc=nyxdec_calloc -Dmemalign=nyxdec_memalign \
 		-I$(DAV1D_DIR)/baremetal -I$(DAV1D_DIR) -I$(DAV1D_DIR)/include -I$(DAV1D_DIR)/src
@@ -143,12 +151,12 @@ $(addprefix $(DAV1D_BUILDDIR)/, $(addsuffix .c.o, $(DAV1D_TMPL))): DAV1D_EXTRA :
 $(DAV1D_BUILDDIR)/%.c.o: $(DAV1D_DIR)/src/%.c $(TRACK_CPU0)
 	@mkdir -p $(dir $@)
 	@$(NYXECHO) Building $@
-	@$(CC) $(DAV1D_CFLAGS) $(DAV1D_EXTRA) -MMD -MP -c $< -o $@
+	@$(CPU0_CC) $(DAV1D_CFLAGS) $(DAV1D_EXTRA) -MMD -MP -c $< -o $@
 
 $(DAV1D_BUILDDIR)/%.S.o: $(DAV1D_DIR)/src/%.S $(TRACK_CPU0)
 	@mkdir -p $(dir $@)
 	@$(NYXECHO) Building $@
-	@$(CC) $(DAV1D_CFLAGS) -MMD -MP -c $< -o $@
+	@$(CPU0_CC) $(DAV1D_CFLAGS) -MMD -MP -c $< -o $@
 
 $(CPU0_BUILDDIR):
 	@mkdir -p "$(CPU0_BUILDDIR)"
@@ -156,19 +164,22 @@ $(CPU0_BUILDDIR):
 $(TRACK_CPU0): | $(CPU0_BUILDDIR)
 	@echo '$(CPU0_CFLAGS)' | cmp -s - $@ || echo '$(CPU0_CFLAGS)' > $@
 
+# Runs before the MMU is on, where unaligned accesses fault.
+$(CPU0_BUILDDIR)/cpu0_main.o: CPU0_EXTRA := -mstrict-align
+
 $(CPU0_BUILDDIR)/%.o: %.c $(TRACK_CPU0) | $(CPU0_BUILDDIR)
 	@$(NYXECHO) Building $@
-	@$(CC) $(CPU0_CFLAGS) -MMD -MP -c $< -o $@
+	@$(CPU0_CC) $(CPU0_CFLAGS) $(CPU0_EXTRA) -MMD -MP -c $< -o $@
 
 $(CPU0_BUILDDIR)/%.o: %.S $(TRACK_CPU0) | $(CPU0_BUILDDIR)
 	@$(NYXECHO) Building $@
-	@$(CC) $(CPU0_CFLAGS) -MMD -MP -c $< -o $@
+	@$(CPU0_CC) $(CPU0_CFLAGS) -MMD -MP -c $< -o $@
 
 $(CPU0_BUILDDIR)/cpu0.elf: $(CPU0_OBJS) $(DAV1D_OBJS)
-	@$(CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) $(DAV1D_OBJS) -lgcc -o $@
+	@$(CPU0_CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) $(DAV1D_OBJS) -lgcc -o $@
 
 $(CPU0_BUILDDIR)/cpu0.bin: $(CPU0_BUILDDIR)/cpu0.elf
-	@$(OBJCOPY) -S -O binary $< $@
+	@$(CPU0_OBJCOPY) -S -O binary $< $@
 	@echo "CPU0 image: $$(wc -c < $@) Bytes"
 
 $(BUILDDIR)/cpu0_blob.o: $(CPU0_BUILDDIR)/cpu0.bin

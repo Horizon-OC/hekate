@@ -26,7 +26,7 @@ typedef struct _hnode
 	u32 size;
 	struct _hnode *prev;
 	struct _hnode *next;
-	u32 align[4]; // Align to arch cache line size.
+	u32 align[(32 - 8 - 2 * sizeof(void *)) / 4]; // Keep the header 32 bytes.
 } hnode_t;
 
 typedef struct _heap
@@ -44,11 +44,14 @@ typedef struct
 	u32 nodes_used;
 } heap_monitor_t;
 
+// size_t, to match the declarations in stdlib.h. It's 8 bytes on AArch64.
+typedef __SIZE_TYPE__ heap_size_t;
+
 void heap_init(void *base);
 void heap_set(heap_t *heap);
-void *malloc(u32 size);
-void *calloc(u32 num, u32 size);
-void *zalloc(u32 size);
+void *malloc(heap_size_t size);
+void *calloc(heap_size_t num, heap_size_t size);
+void *zalloc(heap_size_t size);
 void free(void *buf);
 void heap_monitor(heap_monitor_t *mon, bool print_node_stats);
 

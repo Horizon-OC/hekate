@@ -14,42 +14,46 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+
 #include <memory_map.h>
 
-    .syntax unified
-    .arm
+#define CPUECTLR_EL1    S3_1_C15_C2_1
+#define SMPEN           (1 << 6)
+
+#define SCTLR_M         (1 << 0)
+#define SCTLR_A         (1 << 1)
+#define SCTLR_C         (1 << 2)
+#define SCTLR_I         (1 << 12)
+#define SCTLR_WXN       (1 << 19)
+
+#define MAIR_VALUE      0x0044FF00
+#define TCR_VALUE       0x80813520
+
     .section .text.entry, "ax"
     .global _start
 _start:
-    mrrc    p15, 1, r0, r1, c15         @ CPUECTLR
-    orr     r0, r0, #(1 << 6)           @ SMPEN: coherency, before any caching
-    mcrr    p15, 1, r0, r1, c15
+    mrs     x0, CPUECTLR_EL1
+    orr     x0, x0, #SMPEN              // Coherency, before any caching.
+    msr     CPUECTLR_EL1, x0
     isb
 
-    mrc     p15, 0, r0, c0, c0, 5       @ MPIDR
-    and     r0, r0, #0xFF
-    cmp     r0, #0
-    bne     secondary_start
-
-    ldr     r0, =cpu0_vectors           @ VBAR: exceptions use our table
-    mcr     p15, 0, r0, c12, c0, 0
-
-    ldr     sp, =CPU0_STACK_TOP
-
-    @ enable NEON
-    mrc     p15, 0, r0, c1, c0, 2       @ CPACR
-    orr     r0, r0, #(0xF << 20)        @ full access to cp10, cp11
-    mcr     p15, 0, r0, c1, c0, 2
+    msr     cptr_el3, xzr               // No FP/NEON traps.
+    ldr     x0, =cpu0_vectors
+    msr     vbar_el3, x0
     isb
-    mov     r0, #(1 << 30)              @ FPEXC.EN
-    vmsr    fpexc, r0
 
-    ldr     r0, =__bss_start
-    ldr     r1, =__bss_end
-    mov     r2, #0
-1:  cmp     r0, r1
-    bhs     2f
-    str     r2, [r0], #4
+    mrs     x0, mpidr_el1
+    and     x0, x0, #0xFF
+    cbnz    x0, secondary_start
+
+    ldr     x0, =CPU0_STACK_TOP
+    mov     sp, x0
+
+    ldr     x0, =__bss_start
+    ldr     x1, =__bss_end
+1:  cmp     x0, x1
+    b.hs    2f
+    str     xzr, [x0], #8
     b       1b
 2:
     bl      cpu0_main
@@ -59,128 +63,121 @@ park:
     b       park
 
 secondary_start:
-    mov     r6, r0                      @ core number
-    ldr     r0, =cpu0_vectors
-    mcr     p15, 0, r0, c12, c0, 0
+    mov     x19, x0                     // Core number.
 
-    mov     r0, #0
-    mcr     p15, 0, r0, c8, c7, 0       @ TLBIALL
-    mcr     p15, 0, r0, c7, c5, 0       @ ICIALLU
-    mcr     p15, 0, r0, c7, c5, 6       @ BPIALL
-    mcr     p15, 0, r0, c2, c0, 2       @ TTBCR
-    mov     r0, #1
-    mcr     p15, 0, r0, c3, c0, 0       @ DACR
-    ldr     r0, =cpu1_ttbr0
-    ldr     r0, [r0]
-    mcr     p15, 0, r0, c2, c0, 0       @ TTBR0
-    dsb
+    tlbi    alle3
+    ic      iallu
+    dsb     sy
     isb
 
-    mrc     p15, 0, r0, c1, c0, 0       @ SCTLR: MMU, D-cache, I-cache, branch prediction
-    orr     r0, r0, #(1 << 0)
-    orr     r0, r0, #(1 << 2)
-    orr     r0, r0, #(1 << 11)
-    orr     r0, r0, #(1 << 12)
-    mcr     p15, 0, r0, c1, c0, 0
-    isb
+    ldr     x0, =cpu0_ttb_l1
+    bl      cpu0_mmu_enable
 
-    cmp     r6, #1
-    ldreq   sp, =CPU1_STACK_TOP
-    ldrne   sp, =WP_STACK_ADDR          @ CPU2 and CPU3: 2MB each
-    subne   r0, r6, #1
-    addne   sp, sp, r0, lsl #21
+    ldr     x0, =CPU1_STACK_TOP
+    cmp     x19, #1
+    b.eq    3f
+    ldr     x0, =WP_STACK_ADDR          // CPU2 and CPU3: 2MB each.
+    sub     x1, x19, #1
+    add     x0, x0, x1, lsl #21
+3:  mov     sp, x0
 
-    mrc     p15, 0, r0, c1, c0, 2       @ CPACR
-    orr     r0, r0, #(0xF << 20)
-    mcr     p15, 0, r0, c1, c0, 2
-    isb
-    mov     r0, #(1 << 30)              @ FPEXC.EN
-    vmsr    fpexc, r0
-
-    mov     r0, r6
+    mov     w0, w19
     bl      secondary_main
     b       park
 
+/* void cpu0_mmu_enable(const u64 *table). Uses no stack. */
+    .section .text.cpu0_mmu_enable, "ax"
+    .global cpu0_mmu_enable
+cpu0_mmu_enable:
+    ldr     x1, =MAIR_VALUE
+    msr     mair_el3, x1
+    ldr     x1, =TCR_VALUE
+    msr     tcr_el3, x1
+    msr     ttbr0_el3, x0
+    isb
+    tlbi    alle3
+    dsb     sy
+    isb
+
+    mrs     x1, sctlr_el3
+    mov     x2, #(SCTLR_M | SCTLR_C | SCTLR_I)
+    orr     x1, x1, x2
+    bic     x1, x1, #SCTLR_A
+    bic     x1, x1, #SCTLR_WXN
+    msr     sctlr_el3, x1
+    isb
+    ret
+
+    .section .text.cpu1_offline, "ax"
     .global cpu1_offline
 cpu1_offline:
-    mrc     p15, 0, r0, c1, c0, 0       @ SCTLR
-    bic     r0, r0, #(1 << 2)           @ D-cache off
-    mcr     p15, 0, r0, c1, c0, 0
+    mrs     x0, sctlr_el3
+    bic     x0, x0, #SCTLR_C            // D-cache off.
+    msr     sctlr_el3, x0
     isb
 
-    mov     r0, #0
-    mcr     p15, 2, r0, c0, c0, 0       @ CSSELR: L1 data
+    msr     csselr_el1, xzr             // L1 data.
     isb
-    mrc     p15, 1, r0, c0, c0, 0       @ CCSIDR
-    and     r1, r0, #7
-    add     r1, r1, #4                  @ set shift
-    ubfx    r2, r0, #3, #10             @ ways - 1
-    ubfx    r3, r0, #13, #15            @ sets - 1
-    clz     r4, r2                      @ way shift
-1:  mov     r5, r2
-2:  lsl     r6, r5, r4
-    orr     r6, r6, r3, lsl r1
-    mcr     p15, 0, r6, c7, c14, 2      @ DCCISW
-    subs    r5, r5, #1
-    bge     2b
-    subs    r3, r3, #1
-    bge     1b
-    dsb
+    mrs     x0, ccsidr_el1
+    and     w1, w0, #7
+    add     w1, w1, #4                  // Set shift.
+    ubfx    w2, w0, #3, #10             // Ways - 1.
+    ubfx    w3, w0, #13, #15            // Sets - 1.
+    clz     w4, w2                      // Way shift.
+1:  mov     w5, w2
+2:  lsl     w6, w5, w4
+    lsl     w7, w3, w1
+    orr     w6, w6, w7
+    dc      cisw, x6
+    subs    w5, w5, #1
+    b.ge    2b
+    subs    w3, w3, #1
+    b.ge    1b
+    dsb     sy
     clrex
 
-    mrrc    p15, 1, r0, r1, c15         @ CPUECTLR
-    bic     r0, r0, #(1 << 6)           @ SMPEN off
-    mcrr    p15, 1, r0, r1, c15
+    mrs     x0, CPUECTLR_EL1
+    bic     x0, x0, #SMPEN
+    msr     CPUECTLR_EL1, x0
     isb
-    dsb
+    dsb     sy
 3:  wfi
     b       3b
 
-    .balign 32
+/* cpu0_fault(kind, ESR, fault address, PC) */
+    .macro  fault_entry kind
+    .balign 128
+    mov     w0, #\kind
+    b       fault_common
+    .endm
+
+    .section .text.cpu0_vectors, "ax"
+    .balign 2048
     .global cpu0_vectors
 cpu0_vectors:
-    b       park                        @ reset, not used
-    b       vec_undef
-    b       vec_swi
-    b       vec_pabt
-    b       vec_dabt
-    b       vec_other                   @ reserved
-    b       vec_other                   @ IRQ
-    b       vec_other                   @ FIQ
+    .rept   4                           // Sync, IRQ, FIQ and SError, four times.
+    fault_entry 0
+    fault_entry 4
+    fault_entry 4
+    fault_entry 4
+    .endr
 
-vec_undef:
-    mov     r0, #1
-    mov     r1, #0                      @ no fault status for undefined
-    mov     r2, #0
-    mov     r3, lr
-    b       cpu0_fault
-
-vec_swi:
-    mov     r0, #4
-    mov     r1, #0
-    mov     r2, #0
-    mov     r3, lr
-    b       cpu0_fault
-
-vec_pabt:
-    mov     r0, #2
-    mrc     p15, 0, r1, c5, c0, 1       @ IFSR
-    mrc     p15, 0, r2, c6, c0, 2       @ IFAR
-    mov     r3, lr
-    b       cpu0_fault
-
-vec_dabt:
-    mov     r0, #3
-    mrc     p15, 0, r1, c5, c0, 0       @ DFSR
-    mrc     p15, 0, r2, c6, c0, 0       @ DFAR
-    mov     r3, lr
-    b       cpu0_fault
-
-vec_other:
-    mov     r0, #4
-    mov     r1, #0
-    mov     r2, #0
-    mov     r3, lr
-    b       cpu0_fault
+fault_common:
+    mrs     x1, esr_el3
+    mrs     x2, far_el3
+    mrs     x3, elr_el3
+    cbnz    w0, 2f
+    lsr     w4, w1, #26                 // Exception class.
+    mov     w0, #1
+    cbz     w4, 2f
+    mov     w0, #2
+    and     w5, w4, #0x3E
+    cmp     w5, #0x20
+    b.eq    2f
+    mov     w0, #3
+    cmp     w5, #0x24
+    b.eq    2f
+    mov     w0, #4
+2:  b       cpu0_fault
 
     .ltorg

@@ -1,8 +1,13 @@
 #ifndef NYX_DAV1D_CONFIG_H
 #define NYX_DAV1D_CONFIG_H
 
+#ifdef __aarch64__
+#define ARCH_AARCH64     1
+#define ARCH_ARM         0
+#else
 #define ARCH_AARCH64     0
 #define ARCH_ARM         1
+#endif
 #define ARCH_LOONGARCH   0
 #define ARCH_LOONGARCH32 0
 #define ARCH_LOONGARCH64 0
@@ -25,6 +30,16 @@
 #define HAVE_AS_ARCH_DIRECTIVE 0
 #define HAVE_C11_GENERIC   1
 #define TRIM_DSP_FUNCTIONS 1
+
+/* CCPLEX doesn't have these extentions (A57) */
+#define HAVE_DOTPROD 0
+#define HAVE_I8MM    0
+#define HAVE_SVE     0
+#define HAVE_SVE2    0
+#define HAVE_AS_ARCHEXT_DOTPROD_DIRECTIVE 0
+#define HAVE_AS_ARCHEXT_I8MM_DIRECTIVE    0
+#define HAVE_AS_ARCHEXT_SVE_DIRECTIVE     0
+#define HAVE_AS_ARCHEXT_SVE2_DIRECTIVE    0
 
 #define HAVE_MEMALIGN       1
 #define HAVE_POSIX_MEMALIGN 0

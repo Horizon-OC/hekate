@@ -107,7 +107,7 @@ void cpu0_host_run()
 	memcpy((void *)CPU0_IMG_BASE, cpu0_blob_start, size);
 	bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
 
-	ccplex_boot_cpu0_a32(CPU0_IMG_BASE, false);
+	ccplex_boot_cpu0(CPU0_IMG_BASE, false); // AArch64.
 
 	u32 start = get_tmr_ms();
 	u32 trained = start;
