@@ -1442,7 +1442,7 @@ ment_t ment_top[] = {
 	MDEF_END()
 };
 
-menu_t menu_top = { ment_top, "hocate v6.5.5", 0, 0 };
+menu_t menu_top = { ment_top, "Hekate+ v6.5.5", 0, 0 };
 
 extern void pivot_stack(u32 stack_top);
 
@@ -1491,7 +1491,7 @@ void ipl_main()
 	heap_init((void *)IPL_HEAP_START);
 
 #ifdef DEBUG_UART_PORT
-	uart_send(DEBUG_UART_PORT, (u8 *)"hocate: Hello!\n", 15);
+	uart_send(DEBUG_UART_PORT, (u8 *)"Hekate+: Hello!\n", 15);
 	uart_wait_xfer(DEBUG_UART_PORT, UART_TX_IDLE);
 #endif
 

@@ -1,6 +1,6 @@
-# Hocate
+# Hekate+
 
-Hocate is a highly advanced bootloader.
+Hekate+ is a highly advanced bootloader.
 It contains:
  - DRAM train on mariko
  - File manager
