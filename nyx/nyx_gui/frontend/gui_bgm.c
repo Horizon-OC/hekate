@@ -35,6 +35,12 @@ static s16* bgm_buf = NULL;
 static u32 bgm_bytes = 0;
 static u32 bgm_rate = 0;
 static bool bgm_paused = false;
+static bool bgm_held = false;
+static u32 bgm_pos = 0;     // Where to go on from.
+static u32 bgm_from = 0;    // Where the current output started,
+static u32 bgm_started = 0; // and when.
+static bool bgm_playing = false;
+static lv_task_t *bgm_wrap_task = NULL;
 static lv_obj_t* bgm_vol_lbl = NULL;
 
 static lv_task_t *load_task = NULL;
@@ -136,18 +142,51 @@ static bool _bgm_read(FIL *fp, const wav_info_t *wav, s16 *out, u32 frames)
 
 static void _bgm_halt()
 {
+	if (bgm_playing)
+	{
+		u32 played = (u64)(get_tmr_ms() - bgm_started) * bgm_rate / 1000 * 4 % bgm_bytes;
+		bgm_pos = (bgm_from + played) % bgm_bytes;
+		bgm_playing = false;
+	}
+
+	if (bgm_wrap_task)
+	{
+		lv_task_del(bgm_wrap_task);
+		bgm_wrap_task = NULL;
+	}
+
 	audio_bgm_stop();
 
 	audio_set_digital_volume(100);
 }
 
+static void _bgm_play();
+
+static void _bgm_wrap(void *unused)
+{
+	_bgm_halt();
+	bgm_pos = 0;
+	_bgm_play();
+}
+
 static void _bgm_play()
 {
-	if (!bgm_bytes || bgm_paused)
+	if (!bgm_bytes || bgm_paused || bgm_held)
 		return;
 
 	audio_set_digital_volume(n_cfg.bgm_volume);
-	audio_bgm_start(bgm_buf, bgm_bytes, bgm_rate);
+
+	// HDA wants 128 byte alignment, and something left to play.
+	bgm_from = bgm_pos & ~127;
+	if (bgm_from + 4096 > bgm_bytes)
+		bgm_from = 0;
+
+	u32 rest = bgm_bytes - bgm_from;
+	bgm_playing = audio_bgm_start(bgm_buf + bgm_from / 2, rest, bgm_rate);
+	bgm_started = get_tmr_ms();
+
+	if (bgm_playing && bgm_from)
+		bgm_wrap_task = lv_task_create(_bgm_wrap, (u64)(rest / 4) * 1000 / bgm_rate, LV_TASK_PRIO_HIGH, NULL);
 }
 
 static void _bgm_load_stop()
@@ -266,6 +305,7 @@ static const char *_bgm_load_start(const char *path)
 	_bgm_load_stop();
 	_bgm_halt();
 	bgm_bytes = 0;
+	bgm_pos = 0;
 
 	if (!bgm_buf)
 		bgm_buf = (s16 *)ALIGN((u32)malloc(BGM_BUF_SZ + 128), 128); // HDA alignment.
@@ -294,6 +334,18 @@ void bgm_resume()
 	_bgm_play();
 }
 
+void bgm_hold(bool hold)
+{
+	if (bgm_held == hold)
+		return;
+
+	bgm_held = hold;
+	if (hold)
+		_bgm_halt();
+	else
+		_bgm_play();
+}
+
 const char *bgm_set(const char *path)
 {
 	const char *err = _bgm_load_start(path);
@@ -316,6 +368,7 @@ void bgm_remove()
 	_bgm_load_stop();
 	_bgm_halt();
 	bgm_bytes = 0;
+	bgm_pos = 0;
 	n_cfg.bgm_path[0] = 0;
 	create_nyx_config_entry(false);
 }

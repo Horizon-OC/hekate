@@ -3196,8 +3196,16 @@ static void gui_tv_screen_configure(void)
     }
 }
 
+static void _tv_hold(bool hold)
+{
+    bgm_hold(hold);
+    gui_wallpaper_hold(hold);
+}
+
 static void _stop(void)
 {
+    if (tv.mirrored)
+        _tv_hold(true);
     tv.mirrored = false;
     gui_tv_screen_configure();
     _tv_audio_stop();
@@ -3220,6 +3228,7 @@ static void _stop(void)
     }
     tv.running = false;
     tv.fb = NULL;
+    _tv_hold(false);
 }
 
 void gui_tv_shutdown(void)
@@ -3245,6 +3254,7 @@ static void _cancel(void)
 
 static void _begin(void)
 {
+    _tv_hold(true);
     tv.started = get_tmr_ms();
     memset(&tv.sink, 0, sizeof(tv.sink));
     memset(&tv.video, 0, sizeof(tv.video));
@@ -3339,6 +3349,7 @@ static void gui_tv_service(void)
         if (disp_init_done)
             _disp_tv_compose(true);
         _tv_audio_start();
+        _tv_hold(false);
         gui_bt_pair_show();
         return;
     }

@@ -206,8 +206,26 @@ static bool _wallpaper_hidden()
 	return false;
 }
 
+static bool held;
+static u32 held_at;
+
+void gui_wallpaper_hold(bool hold)
+{
+	if (held == hold)
+		return;
+
+	held = hold;
+	if (hold)
+		held_at = get_tmr_ms();
+	else
+		start_ms += get_tmr_ms() - held_at;
+}
+
 static void _wallpaper_anim(void *params)
 {
+	if (held)
+		return;
+
 	u32 now = get_tmr_ms();
 	u32 next = play_base + (u64)(now - start_ms) * fps / 1000;
 
@@ -434,6 +452,9 @@ static bool _yuv_to_rgb(const u8 *yuv, u32 *rgb)
 
 static void _av1_anim(void *params)
 {
+	if (held)
+		return;
+
 	u32 now = get_tmr_ms();
 
 	// The frames need VIC to become pictures.
@@ -517,6 +538,9 @@ static bool _video_frame(u32 *rgb)
 
 static void _video_anim(void *params)
 {
+	if (held)
+		return;
+
 	u32 now = get_tmr_ms();
 
 	// The frames need VIC to become pictures. Also pause while covered.

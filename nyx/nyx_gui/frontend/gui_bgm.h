@@ -40,6 +40,7 @@ void bgm_boot_start();
 
 void bgm_pause();
 void bgm_resume();
+void bgm_hold(bool hold); // For output changes, on top of pause.
 
 lv_res_t bgm_volume_dialog(lv_obj_t *btn);
 
