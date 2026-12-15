@@ -227,24 +227,26 @@ void gui_bt_pair_service(void)
         return;
     }
 
-    if (s == BT_OFF || s == BT_FAILED)
+    if (gui_bt_opening() || s == BT_OFF || s == BT_FAILED)
     {
-        if (!wanted)
-            return;
-        if ((s32)(now - service_retry_at) >= 0)
+        if (!gui_bt_opening())
         {
-            bt_keys_sync();
-            if (gui_bt_open())
-            {
-                service_scan_at = now;
-                service_connect_at = now;
-                service_try = 0;
-                service_ready = 0;
-                service_last_state = BT_IDLE;
-            }
-            else
-                service_retry_at = now + 10000;
+            if (!wanted || (s32)(now - service_retry_at) < 0)
+                return;
+            bt_keys_load();
         }
+
+        int res = gui_bt_open();
+        if (res > 0)
+        {
+            service_scan_at = now;
+            service_connect_at = now;
+            service_try = 0;
+            service_ready = 0;
+            service_last_state = BT_IDLE;
+        }
+        else if (res < 0)
+            service_retry_at = now + 10000;
         return;
     }
 
@@ -395,10 +397,29 @@ static void _menu_close(void)
         _service_stop();
 }
 
+/* Takes over the pairing the console stored in the attached Joy-Cons. */
+static void _pair_attached(void)
+{
+    u32 added = bt_keys_sync();
+
+    lv_obj_t *mbox = lv_mbox_create(lv_layer_top(), NULL);
+    lv_mbox_set_recolor_text(mbox, true);
+    lv_mbox_set_text(mbox, added ? "#96FF00 Controllers paired#"
+                                 : "#FFDD00 Failed to sync#\n3rd party controller?");
+    lv_obj_set_width(mbox, LV_HOR_RES / 3);
+    lv_obj_align(mbox, NULL, LV_ALIGN_IN_TOP_RIGHT, -LV_DPI / 4, LV_DPI / 2);
+    lv_obj_set_top(mbox, true);
+    lv_mbox_start_auto_close(mbox, 2500);
+}
+
 static lv_res_t _menu_action(lv_obj_t *btns, const char *txt)
 {
     (void)btns;
-    (void)txt;
+    if (strstr(txt, "Pair"))
+    {
+        _pair_attached();
+        return LV_RES_OK;
+    }
     _menu_close();
     return LV_RES_INV;
 }
@@ -417,7 +438,7 @@ void gui_bt_pair_menu_toggle(void)
     lv_obj_set_style(menu_bg, &mbox_darken);
     lv_obj_set_size(menu_bg, LV_HOR_RES, LV_VER_RES);
 
-    static const char *buttons[] = { "\251", "\222Close", "\251", "" };
+    static const char *buttons[] = { "\224Pair connected controllers", "\222Close", "" };
     menu_box = lv_mbox_create(menu_bg, NULL);
     lv_mbox_set_recolor_text(menu_box, true);
     lv_obj_set_width(menu_box, LV_HOR_RES / 2);
@@ -462,11 +483,6 @@ void gui_bt_pair_shutdown(void)
 bool gui_bt_pair_waiting(void)
 {
     return dock_active && pair_popup && !gui_bt_pair_active();
-}
-
-void gui_bt_pair_sync_keys(void)
-{
-    bt_keys_sync();
 }
 
 bool gui_bt_pair_active(void)

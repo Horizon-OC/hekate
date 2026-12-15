@@ -29,7 +29,6 @@ void gui_bt_pair_dock_start(void);
 void gui_bt_pair_dock_stop(void);
 void gui_bt_pair_show(void);
 void gui_bt_pair_menu_toggle(void);
-void gui_bt_pair_sync_keys(void);
 jc_gamepad_rpt_t *gui_bt_pair_merge(jc_gamepad_rpt_t *wired);
 
 #endif

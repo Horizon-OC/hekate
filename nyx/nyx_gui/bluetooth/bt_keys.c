@@ -142,11 +142,23 @@ static void _add_joycon(const jc_bt_conn_t *jc)
     bt_keys_add(addr, key, jc->type & (BT_PAD_JOYCON_L | BT_PAD_JOYCON_R));
 }
 
-void bt_keys_sync(void)
+void bt_keys_load(void)
 {
     _load();
     if (!s_loaded)
         return;
+
+    /* The console's address, from CAL0 the first time only. */
+    if (_is_zero(s_keys.bt_mac, 6))
+        _read_cal0();
+    bt_keys_flush();
+}
+
+u32 bt_keys_sync(void)
+{
+    _load();
+    if (!s_loaded)
+        return 0;
 
     bool hos_l = false, hos_r = false;
     jc_gamepad_rpt_t *rpt = NULL;
@@ -168,6 +180,9 @@ void bt_keys_sync(void)
         _add_joycon(&rpt->bt_conn_r);
 
     bt_keys_flush();
+
+    return (hos_l && !memcmp(rpt->bt_conn_l.host_mac, s_keys.bt_mac, 6)) +
+           (hos_r && !memcmp(rpt->bt_conn_r.host_mac, s_keys.bt_mac, 6));
 }
 
 bool bt_keys_host(u8 *addr)

@@ -21,13 +21,17 @@
 
 #include "gui.h"
 #include "gui_wallpaper.h"
+#include "gui_frost.h"
 #include <libs/fatfs/ff.h>
 #include "cpu1.h"
+#include "../video/video_player.h"
 
 /*
- * Two formats, both made by tools/make_wallpaper.py:
- *  .nxv: raw NV12 frames streamed from the card. Cheap to show, but big.
- *  .ivf: AV1, decoded on CPU1. Small, and held in memory.
+ * Kinds of wallpaper:
+ *  .nxv: raw NV12 frames streamed from the card (tools/make_wallpaper.py).
+ *  .ivf with AV1: decoded on CPU1 by dav1d.
+ *  Anything else: decoded on NVDEC through FFmpeg.
+ * All but .nxv are held in memory.
  */
 #define WP_AV1_PATH  "bootloader/res/wallpaper.ivf"
 #define WP_PATH      "bootloader/res/wallpaper.nxv"
@@ -190,8 +194,12 @@ static bool _wallpaper_hidden()
 		lv_obj_type_t type;
 		lv_obj_get_type(obj, &type);
 
-		if (type.type[0] && !strcmp(type.type[0], "lv_win") &&
-			lv_win_get_style(obj, LV_WIN_STYLE_BG)->body.opa != LV_OPA_TRANSP)
+		if (!type.type[0] || strcmp(type.type[0], "lv_win"))
+			continue;
+
+		// Frosted glass still shows the wallpaper, blurred.
+		lv_style_t *style = lv_win_get_style(obj, LV_WIN_STYLE_BG);
+		if (style->body.opa != LV_OPA_TRANSP && !(style->frost && gui_frost_ready()))
 			return true;
 	}
 
@@ -248,6 +256,7 @@ static void _show(const u8 *data)
 
 static s32 yuv_coeff[3][4];
 static s32 yuv_state; // 0 not tried yet, 1 works, -1 failed.
+static bool yuv_nv12; // NVDEC's frames. VIC needs its own matrix for them.
 
 // Converts a flat 1280x64 image and returns a pixel of it.
 static bool _yuv_probe(const s32 coeff[3][4], u8 y, u8 u, u8 v, u32 *pixel)
@@ -256,15 +265,24 @@ static bool _yuv_probe(const s32 coeff[3][4], u8 y, u8 u, u8 v, u32 *pixel)
 	vu32 *dst = (vu32 *)(WP_BACKDROP_ADDR + 0x40000);
 
 	memset(src, y, 1280 * 64);
-	memset(src + 0x20000, u, 768 * 32);
-	memset(src + 0x30000, v, 768 * 32);
+	if (yuv_nv12) {
+		// Flat colors look the same in block linear, U and V still alternate.
+		for (u32 i = 0; i < 1280 * 32; i += 2) {
+			src[0x20000 + i] = u;
+			src[0x20000 + i + 1] = v;
+		}
+	} else {
+		memset(src + 0x20000, u, 768 * 32);
+		memset(src + 0x30000, v, 768 * 32);
+	}
 	dst[32 * 1280 + 640] = 0x00ABCDEF;
 	__asm__ volatile("dsb sy" ::: "memory");
 
 	if (vic_resize_begin())
 		return false;
-	int res = vic_yuv_to_rgb((u32)src, (u32)src + 0x20000, (u32)src + 0x30000, 768, (u32)dst, 1280, 64,
-		coeff, YUV_R_SHIFT);
+	int res = yuv_nv12 ?
+		vic_nv12_to_rgb((u32)src, (u32)src + 0x20000, 1280, 64, 1280, 64, (u32)dst, 1280, 64, coeff, YUV_R_SHIFT) :
+		vic_yuv_to_rgb((u32)src, (u32)src + 0x20000, (u32)src + 0x30000, 768, (u32)dst, 1280, 64, coeff, YUV_R_SHIFT);
 	if (vic_resize_end() || res)
 		return false;
 
@@ -475,27 +493,135 @@ static u32 _ivf_fps(const u8 *hdr)
 	return value <= 60 ? value : 0;
 }
 
-static void _av1_init()
+static void _av1_init(u32 size);
+
+// Decodes the next frame of the video into a picture.
+static bool _video_frame(u32 *rgb)
 {
+	video_frame_t video;
+	if (video_next(&video))
+		return false;
+
+	if (!yuv_state)
+		yuv_state = _yuv_calibrate() ? 1 : -1;
+
+	if (yuv_state < 0 || vic_resize_begin())
+		return false;
+
+	int res = vic_nv12_to_rgb((u32)video.y, (u32)video.uv, video.pitch, video.surface_height,
+		video.width, video.height, (u32)rgb, WP_WIDTH, WP_HEIGHT, yuv_coeff, YUV_R_SHIFT);
+	res |= vic_resize_end();
+
+	return !res;
+}
+
+static void _video_anim(void *params)
+{
+	u32 now = get_tmr_ms();
+
+	// The frames need VIC to become pictures. Also pause while covered.
+	if (!gui_vic_ready() || (wp_active && _wallpaper_hidden())) {
+		start_ms = now - (u64)play * 1000 / fps;
+		return;
+	}
+
+	u32 due = (u64)(now - start_ms) * fps / 1000;
+	if (due <= play)
+		return;
+
+	// Every frame is decoded, so a late one is caught up with a step at a time.
+	// Far behind, the schedule is given up.
+	if (due > play + 8)
+		start_ms = now - (u64)(play + 1) * 1000 / fps;
+	play++;
+
+	u32 *frame = wp_rgb[wp_back];
+
+	if (!_video_frame(frame)) {
+		// The last good picture stays.
+		lv_task_del(anim_task);
+		anim_task = NULL;
+		video_close();
+		return;
+	}
+
+	wp_back ^= 1;
+	wp_dsc.data = (u8 *)frame;
+
+	if (!gui_wallpaper_layer(wp_dsc.data))
+		lv_obj_invalidate(lv_scr_act());
+}
+
+// The whole file, at WP_FILE_ADDR. Returns its size, 0 if it cannot be used.
+static u32 _read_whole(const char *path)
+{
+	u32 size = 0;
+	UINT done = 0;
+
+	if (f_open(&wp_fp, path, FA_READ) != FR_OK)
+		return 0;
+
+	u32 length = f_size(&wp_fp);
+	if (length > 32 && length <= WP_FILE_SZ &&
+		f_read(&wp_fp, (u8 *)WP_FILE_ADDR, length, &done) == FR_OK && done == length)
+		size = length;
+	f_close(&wp_fp);
+
+	return size;
+}
+
+static void _video_init()
+{
+	static const char *paths[] = {
+		WP_AV1_PATH, "bootloader/res/wallpaper.mp4", "bootloader/res/wallpaper.mkv",
+		"bootloader/res/wallpaper.webm", "bootloader/res/wallpaper.mov", "bootloader/res/wallpaper.avi",
+	};
+
 	bool mounted = sd_get_card_mounted();
 	if (sd_mount())
 		return;
 
-	u8 *file = (u8 *)WP_FILE_ADDR;
 	u32 size = 0;
-	UINT done = 0;
-	bool ok = false;
+	for (u32 i = 0; !size && i < ARRAY_SIZE(paths); i++)
+		size = _read_whole(paths[i]);
 
-	if (f_open(&wp_fp, WP_AV1_PATH, FA_READ) == FR_OK) {
-		size = f_size(&wp_fp);
-		ok = size > 32 && size <= WP_FILE_SZ && f_read(&wp_fp, file, size, &done) == FR_OK && done == size;
-		f_close(&wp_fp);
-	}
+	u8 *file = (u8 *)WP_FILE_ADDR;
+	bool av1 = size && !memcmp(file, "DKIF", 4) && !memcmp(file + 8, "AV01", 4);
+
+	if (av1)
+		_av1_init(size);
+
+	bool open = size && !av1 && !video_open(file, size, &fps);
 
 	if (!mounted)
 		sd_unmount();
 
-	if (!ok || !(fps = _ivf_fps(file)) || !cpu1_decoder_start(file, size))
+	if (!open)
+		return;
+
+	play = 0;
+	wp_av1 = true;
+	yuv_nv12 = true;
+
+	wp_rgb[0] = (u32 *)WP_RGB_ADDR;
+	wp_rgb[1] = (u32 *)(WP_RGB_ADDR + WP_WIDTH * WP_HEIGHT * 4);
+	gui_vic_prepare();
+	if (!_video_frame(wp_rgb[0])) {
+		video_close();
+		return;
+	}
+	wp_back = 1;
+	_show((u8 *)wp_rgb[0]);
+
+	start_ms = get_tmr_ms();
+	anim_task = lv_task_create(_video_anim, 5, LV_TASK_PRIO_MID, NULL);
+}
+
+static void _av1_init(u32 size)
+{
+	u8 *file = (u8 *)WP_FILE_ADDR;
+
+	if (!(fps = _ivf_fps(file)) || !cpu1_decoder_start(file, size))
 		return;
 
 	u32 deadline = get_tmr_ms() + 2000;
@@ -509,10 +635,11 @@ static void _av1_init()
 	wp_av1 = true;
 	play = play_base = 0;
 
-	// VIC isn't up yet, so it starts black.
 	wp_rgb[0] = (u32 *)WP_RGB_ADDR;
 	wp_rgb[1] = (u32 *)(WP_RGB_ADDR + WP_WIDTH * WP_HEIGHT * 4);
-	memset(wp_rgb[0], 0, WP_WIDTH * WP_HEIGHT * 4);
+	gui_vic_prepare();
+	if (!_yuv_to_rgb(cpu1_decoder_frame(0), wp_rgb[0]))
+		memset(wp_rgb[0], 0, WP_WIDTH * WP_HEIGHT * 4);
 	wp_back = 1;
 	_show((u8 *)wp_rgb[0]);
 
@@ -536,7 +663,7 @@ void wallpaper_init()
 		(u64)WP_HDR_SZ + (u64)(hdr.frame_count - 1) * WP_STRIDE + WP_NV12_SZ > f_size(&wp_fp))
 	{
 		_load_end();
-		_av1_init();
+		_video_init();
 		return;
 	}
 
@@ -577,7 +704,7 @@ bool wallpaper_active()
 
 void wallpaper_reload()
 {
-	// The AV1 wallpaper's memory is not shared with the BIS cache.
+	// The memory of the decoded wallpapers is not shared with the BIS cache.
 	if (wp_av1 || !anim_task)
 		return;
 

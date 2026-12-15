@@ -61,7 +61,9 @@ typedef struct {
     u32 reports;
 } gui_bt_pad_state_t;
 
-bool gui_bt_open(void);
+// The BPMP does the slow part. Never blocks for long: call it until it returns 1 (up) or -1 (failed).
+int gui_bt_open(void);
+bool gui_bt_opening(void);
 void gui_bt_close(void);
 void gui_bt_poll(void);
 

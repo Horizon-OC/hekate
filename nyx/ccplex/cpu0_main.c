@@ -14,6 +14,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <display/nvdec.h>
 #include <mem/heap.h>
 #include <power/max7762x.h>
 #include <soc/hw_init.h>
@@ -95,6 +96,7 @@ void nyx_cpu0_request(u32 req, u32 arg)
     _publish();
 
     cpu1_decoder_stop();
+    nvdec_end();
     hw_display_external_end();
     cpu0_dfll_disable();
     hw_deinit_devices();

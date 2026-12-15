@@ -30,7 +30,7 @@ TRACK_LDFLAGS = $(BUILDDIR)/.ldflags
 # Nyx runs on CPU0. BPMP only boots, trains DRAM and hosts it.
 
 # BPMP objects.
-OBJS =  start exception_handlers nyx heap gfx config cpu0_host cpu0_blob
+OBJS =  start exception_handlers nyx heap gfx config cpu0_host cpu0_blob bt_boot
 OBJS += bpmp ccplex clock di i2c irq timer gpio pinmux pmc uart fuse \
 		mc minerva mariko_mtc mariko_mtc_oc mtc_uncompress sdmmc sdmmc_driver emmc sd max7762x max77620-rtc hw_init \
 		btn ini util dirlist ianos elfload elfreloc_arm diskio ff ffunicode ffsystem
@@ -40,7 +40,7 @@ CPU0_NAMES =  nyx heap gfx config \
 		gui gui_info gui_tools gui_options gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
 		gui_tools_files gui_bgm gui_wallpaper gui_l4t_oc gui_modchip gui_frost fe_emummc_tools fe_emmc_tools
 
-CPU0_NAMES += actmon audio hda clock di vic i2c timer gpio pinmux pmc se smmu tsec uart fuse kfuse \
+CPU0_NAMES += actmon audio hda clock di vic nvdec i2c timer gpio pinmux pmc se smmu tsec uart fuse kfuse \
 		mc sdram ramdisk sdmmc sdmmc_driver emmc sd nx_emmc_bis \
 		dpout usbpd bm92t36 bq24193 max17050 max7762x max77620-rtc regulator_5v \
 		touch joycon tmp451 fan \
@@ -61,6 +61,8 @@ CPU0_NAMES += diskio ff ffunicode ffsystem blz bt bt_keys gui_bt_pair \
 		lv_theme lv_theme_hekate
 
 # CPU0's own parts (ccplex/).
+CPU0_NAMES += envideo_bm video_mem video_os video_player
+
 CPU0_NAMES += cpu0_start cpu0_main cpu0_libc cpu0_stubs cpu0_dfll cpu1_decoder
 
 OBJS := $(addsuffix .o, $(OBJS))
@@ -158,6 +160,43 @@ $(DAV1D_BUILDDIR)/%.S.o: $(DAV1D_DIR)/src/%.S $(TRACK_CPU0)
 	@$(NYXECHO) Building $@
 	@$(CPU0_CC) $(DAV1D_CFLAGS) -MMD -MP -c $< -o $@
 
+# FFmpeg with the envideo (NVDEC) hwaccel. See thirdparty/ffmpeg/README.txt.
+# These use it, so they need its headers and a hosted libc.
+FFMPEG_USERS := $(addprefix $(CPU0_BUILDDIR)/, envideo_bm.o video_mem.o video_os.o video_player.o)
+$(FFMPEG_USERS): CPU0_EXTRA = -fhosted -I../thirdparty/ffmpeg/config -I../thirdparty/ffmpeg -I../thirdparty/envideo/include
+FFMPEG_DIR      := ../thirdparty/ffmpeg
+FFMPEG_BUILDDIR := $(CPU0_BUILDDIR)/ffmpeg
+include $(FFMPEG_DIR)/objs.mk
+FFMPEG_OBJS := $(addprefix $(FFMPEG_BUILDDIR)/, $(FFMPEG_NAMES))
+FFMPEG_CFLAGS = $(CPU0_ARCH) -Os -std=c17 -U__STRICT_ANSI__ -fno-pic -fomit-frame-pointer -fno-math-errno \
+		-fno-signed-zeros -ffunction-sections -fdata-sections -w -Werror=implicit-function-declaration \
+		-DHAVE_AV_CONFIG_H -D_GNU_SOURCE -D_ISOC11_SOURCE -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE \
+		-D_XOPEN_SOURCE=600 -I$(FFMPEG_DIR)/config -I$(FFMPEG_DIR) -I$(FFMPEG_DIR)/compat/stdbit \
+		-I../thirdparty/envideo/include -Dmalloc=nyxff_malloc -Dfree=nyxff_free -Drealloc=nyxff_realloc \
+		-Dcalloc=nyxff_calloc -Dmemalign=nyxff_memalign
+
+# Rebuild when the FFmpeg flags change too.
+TRACK_FFMPEG := $(FFMPEG_BUILDDIR)/.cflags
+
+$(TRACK_FFMPEG): FORCE
+	@mkdir -p $(dir $@)
+	@echo '$(FFMPEG_CFLAGS)' | cmp -s - $@ || echo '$(FFMPEG_CFLAGS)' > $@
+
+FORCE:
+
+$(FFMPEG_BUILDDIR)/%.o: $(FFMPEG_DIR)/%.c $(TRACK_CPU0) $(TRACK_FFMPEG)
+	@mkdir -p $(dir $@)
+	@$(NYXECHO) Building $@
+	@$(CPU0_CC) $(FFMPEG_CFLAGS) -DBUILDING_$(firstword $(subst /, ,$*)) -iquote $(FFMPEG_DIR)/$(firstword $(subst /, ,$*)) -MMD -MP -c $< -o $@
+
+$(FFMPEG_BUILDDIR)/libffmpeg.a: $(FFMPEG_OBJS)
+	@rm -f $@
+	@$(DEVKITA64)/bin/aarch64-none-elf-ar rcs $@ $(FFMPEG_OBJS)
+
+ffmpeg: $(FFMPEG_BUILDDIR)/libffmpeg.a
+
+-include $(FFMPEG_OBJS:.o=.d)
+
 $(CPU0_BUILDDIR):
 	@mkdir -p "$(CPU0_BUILDDIR)"
 
@@ -175,8 +214,10 @@ $(CPU0_BUILDDIR)/%.o: %.S $(TRACK_CPU0) | $(CPU0_BUILDDIR)
 	@$(NYXECHO) Building $@
 	@$(CPU0_CC) $(CPU0_CFLAGS) -MMD -MP -c $< -o $@
 
-$(CPU0_BUILDDIR)/cpu0.elf: $(CPU0_OBJS) $(DAV1D_OBJS)
-	@$(CPU0_CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) $(DAV1D_OBJS) -lgcc -o $@
+# Nyx has its own strtol and strtoul. The linker takes the first definition.
+$(CPU0_BUILDDIR)/cpu0.elf: $(CPU0_OBJS) $(DAV1D_OBJS) $(FFMPEG_BUILDDIR)/libffmpeg.a
+	@$(CPU0_CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) $(DAV1D_OBJS) -Wl,--allow-multiple-definition -Wl,--start-group $(FFMPEG_BUILDDIR)/libffmpeg.a \
+		-lc -lm -lgcc -Wl,--end-group -o $@
 
 $(CPU0_BUILDDIR)/cpu0.bin: $(CPU0_BUILDDIR)/cpu0.elf
 	@$(CPU0_OBJCOPY) -S -O binary $< $@
@@ -186,7 +227,7 @@ $(BUILDDIR)/cpu0_blob.o: $(CPU0_BUILDDIR)/cpu0.bin
 
 -include $(CPU0_OBJS:.o=.d) $(DAV1D_OBJS:.o=.d)
 
-.PHONY: all clean
+.PHONY: all clean ffmpeg
 
 all: $(TARGET).bin
 	@echo "--------------------------------------"

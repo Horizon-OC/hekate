@@ -57,6 +57,7 @@
 #define CPU0_IMG_BASE   0x84000000 // Text, data, BSS.
 #define CPU0_LOG_ADDR   0x84800000 // Text log
 #define CPU0_MBOX_ADDR  0x84801000 // Mailbox.
+#define CPU0_BT_ADDR    0x84802000 // Radio bring-up job for the BPMP.
 #define CPU0_STACK_TOP  0x84A00000
 #define CPU1_STACK_TOP  0x84C00000 // AV1 decoder core.
 #define CPU0_HEAP_ADDR  0x84C00000 // Up to SMMU_HEAP_ADDR.
@@ -93,6 +94,10 @@
 #define WP_FILE_ADDR   0x9A000000 // The compressed stream.
 #define  WP_FILE_SZ    0x10000000 // 256MB.
 #define WP_STACK_ADDR  0xAA000000 // CPU2 and CPU3 stacks, 2MB each.
+
+// Video player memory. Shares the RAM disk, like the wallpaper.
+#define FF_ARENA_ADDR 0xB0200000
+#define  FF_ARENA_SZ  0x0FE00000 // 254MB.
 
 // L4T Kernel Panic Storage (PSTORE).
 #define PSTORE_ADDR   0xB0000000

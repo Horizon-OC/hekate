@@ -21,7 +21,7 @@ It contains:
    - Background music
    - Audio is also supported in the dock via HDA driver
  - Animated wallpaper
-   - Uncompressed NXV (MAX 24-28fps) or AV1 via dav1d
+   - AV1 via dav1d, H.264, H.265, VP8 and VP9 via NVDEC
 
 # hekate - Nyx
 

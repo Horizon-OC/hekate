@@ -19,7 +19,8 @@
 
 #include <utils/types.h>
 
-void bt_keys_sync(void);
+u32 bt_keys_sync(void); // Returns how many attached Joy-Cons it took.
+void bt_keys_load(void); // Stored keys and addresses, without asking the Joy-Cons.
 void bt_keys_flush(void);
 
 bool bt_keys_host(u8 *addr);

@@ -266,6 +266,10 @@ static void __attribute__((noreturn)) _core_stop()
 
 void __attribute__((noreturn)) abort()
 {
+	if (!_core())
+		for (;;)
+			_wfe();
+
 	cpu1.failed = 1;
 	_core_stop();
 }

@@ -19,6 +19,7 @@
 #include <string.h>
 #include "bt.h"
 #include "bt_keys.h"
+#include "../../ccplex/bt_boot.h"
 
 #define GPH_OUT  0x12C
 #define GPH_MCNF 0x18C
@@ -133,6 +134,12 @@ typedef struct {
 static gui_bt_state_t s_state = BT_OFF; /* the radio; links have their own */
 static u8 s_local[6];
 
+/* The BPMP brings the radio up, see ccplex/bt_boot.c. */
+#define BOOT ((bt_boot_t *)CPU0_BT_ADDR)
+
+static bool s_opening;
+static u8 *s_hcd;
+
 static gui_bt_dev_t s_dev[BT_DEV_MAX];
 static u32 s_dev_n;
 static int s_pending = -1;       /* to connect once the scan has stopped    */
@@ -212,110 +219,11 @@ static void _addr_str(char *out, const u8 *a)
 
 /* ---- the pins and the power-up (probe_bt.c's first arm) ------------------ */
 
-static void _uart_cfg(u32 baud, u32 mcr)
-{
-    volatile uart_t *u = BT_UART_REGS;
-    u32 div = clock_uart_use_src_div(BT_UART, baud)
-                ? ((8 * baud + 408000000) / (16 * baud)) : 1;
-
-    u->UART_IER_DLAB = 0;
-    u->UART_LCR      = UART_LCR_DLAB | UART_LCR_WORD_LENGTH_8;
-    u->UART_THR_DLAB = (u8)div;
-    u->UART_IER_DLAB = (u8)(div >> 8);
-    u->UART_LCR      = UART_LCR_WORD_LENGTH_8;   /* 8N1, as H4 wants */
-    (void)u->UART_SPR;
-
-    u->UART_IIR_FCR = UART_IIR_FCR_EN_FIFO;
-    (void)u->UART_SPR;
-    usleep(20);
-    u->UART_MCR = 0;
-    usleep(96);
-    u->UART_IIR_FCR = FCR_TRIG16 | UART_IIR_FCR_EN_FIFO |
-                      UART_IIR_FCR_TX_CLR | UART_IIR_FCR_RX_CLR;
-    u->UART_MCR = mcr;
-    (void)u->UART_SPR;
-    usleep(200);
-}
-
-/* Clear the FIFOs, with the receive trigger set in the same write: a
- * change of trigger resets the FIFO anyway. */
-static void _uart_flush(u32 trig)
-{
-    volatile uart_t *u = BT_UART_REGS;
-    u->UART_IIR_FCR = trig | UART_IIR_FCR_EN_FIFO |
-                      UART_IIR_FCR_RX_CLR | UART_IIR_FCR_TX_CLR;
-    (void)u->UART_SPR;
-    usleep(100);
-    for (u32 n = 0; (u->UART_LSR & UART_LSR_RDR) && n < 512; n++)
-        (void)u->UART_THR_DLAB;
-    (void)u->UART_LSR;
-}
-
-/* The straps parked for a UART transport and both REG_ON pins low: see
- * bt_pads_park() in probe_bt.c for why each pin is set the way it is. */
-static void _pads_park(void)
-{
-    PINMUX_AUX(PMX_PH5_HOST_WAKE) =
-        PINMUX_INPUT_ENABLE | PINMUX_TRISTATE | PINMUX_PULL_NONE;
-    GP_MWR(GPH_MCNF, GPIO_PIN_5, 1);
-    GP_MWR(GPH_MOE,  GPIO_PIN_5, 0);
-
-    PINMUX_AUX(PMX_PH3_DEV_WAKE) = PINMUX_INPUT_ENABLE | PINMUX_PULL_DOWN;
-    GP_MWR(GPH_MOUT, GPIO_PIN_3, 0);
-    GP_MWR(GPH_MCNF, GPIO_PIN_3, 1);
-    GP_MWR(GPH_MOE,  GPIO_PIN_3, 1);
-
-    PINMUX_AUX(PMX_PH7_BT_GPIO5) = PINMUX_INPUT_ENABLE | PINMUX_PULL_NONE;
-    GP_MWR(GPH_MOUT, GPIO_PIN_7, 0);
-    GP_MWR(GPH_MCNF, GPIO_PIN_7, 1);
-    GP_MWR(GPH_MOE,  GPIO_PIN_7, 1);
-
-    PINMUX_AUX(PMX_PK0_BT_GPIO2) = 2 | PINMUX_INPUT_ENABLE | PINMUX_PULL_DOWN;
-    PINMUX_AUX(PMX_PK1_BT_GPIO3) = 2 | PINMUX_INPUT_ENABLE | PINMUX_PULL_DOWN;
-    PINMUX_AUX(PMX_PK2_BT_GPIO4) = 2 | PINMUX_INPUT_ENABLE | PINMUX_PULL_NONE;
-    GP_MWR(GPK_MCNF, GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2, 1);
-    GP_MWR(GPK_MOE,  GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2, 0);
-
-    PINMUX_AUX(PMX_PH4_BT_REG_ON) = PINMUX_INPUT_ENABLE | PINMUX_PULL_DOWN;
-    GP_MWR(GPH_MOUT, GPIO_PIN_4, 0);
-    GP_MWR(GPH_MCNF, GPIO_PIN_4, 1);
-    GP_MWR(GPH_MOE,  GPIO_PIN_4, 1);
-
-    PINMUX_AUX(PMX_PH1_WL_REG_ON) = PINMUX_INPUT_ENABLE | PINMUX_PULL_DOWN;
-    GP_MWR(GPH_MOUT, GPIO_PIN_1, 0);
-    GP_MWR(GPH_MCNF, GPIO_PIN_1, 1);
-    GP_MWR(GPH_MOE,  GPIO_PIN_1, 1);
-}
-
-static void _uart_pads(u32 rx_pull)
-{
-    PINMUX_AUX(PINMUX_AUX_UARTX_TX(BT_UART))  = PINMUX_PULL_NONE;
-    PINMUX_AUX(PINMUX_AUX_UARTX_RX(BT_UART))  =
-        PINMUX_INPUT_ENABLE | PINMUX_TRISTATE | rx_pull;
-    PINMUX_AUX(PINMUX_AUX_UARTX_RTS(BT_UART)) = PINMUX_PULL_NONE;
-    PINMUX_AUX(PINMUX_AUX_UARTX_CTS(BT_UART)) =
-        PINMUX_INPUT_ENABLE | PINMUX_TRISTATE | PINMUX_PULL_UP;
-    GPIO(GPI_CNF) &= ~(GPIO_PIN_4 | GPIO_PIN_5 | GPIO_PIN_6 | GPIO_PIN_7);
-    (void)GPIO(GPI_CNF);
-}
-
-/* WL_REG_ON back high, where the vendor GPIO hog leaves it: Wi-Fi is not
- * left dark while the screen is open. BT_REG_ON keeps the shared
- * regulators up on its own. */
-static void _wl_reg_on_restore(void)
-{
-    PINMUX_AUX(PMX_PH1_WL_REG_ON) = PINMUX_INPUT_ENABLE | PINMUX_PULL_DOWN;
-    GP_MWR(GPH_MOUT, GPIO_PIN_1, 1);
-    GP_MWR(GPH_MCNF, GPIO_PIN_1, 1);
-    GP_MWR(GPH_MOE,  GPIO_PIN_1, 1);
-}
-
 static void _power_up(void)
 {
     for (u32 i = 0; i < ARRAY_SIZE(s_rails); i++) {
         s_rail_saved[i] = i2c_recv_byte(I2C_5, MAX77620_I2C_ADDR, s_rails[i].cfg);
         max7762x_regulator_enable(s_rails[i].id, true);
-        msleep(5);
     }
     /* The radio's 32 kHz sleep clock, as the probe sets it. */
     s_ame_saved = i2c_recv_byte(I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_AME_GPIO);
@@ -326,29 +234,9 @@ static void _power_up(void)
     if (!(s_32k_saved & MAX77620_CNFG1_32K_OUT0_EN))
         i2c_send_byte(I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_CNFG1_32K,
                       s_32k_saved | MAX77620_CNFG1_32K_OUT0_EN);
-    msleep(10);
     s_powered = true;
 
     clock_enable_uart(BT_UART);
-
-    /* The cold power-on reset. */
-    _pads_park();
-    _uart_pads(PINMUX_PULL_DOWN);
-    _uart_cfg(115200, 0);
-    msleep(20);
-    GP_MWR(GPH_MOUT, GPIO_PIN_4, 1);
-    (void)GPIO(GPH_OUT);
-    msleep(BT_POR_MS);
-    _wl_reg_on_restore();
-
-    _uart_pads(PINMUX_PULL_UP);
-    usleep(2000);
-    _uart_flush(FCR_TRIG16);
-    uart_set_mode(BT_UART, UART_MCR_RTS);
-    usleep(200);
-    volatile uart_t *u = BT_UART_REGS;
-    for (u32 i = 0; i < 500 && !(u->UART_MSR & MSR_CTS); i++)
-        usleep(1000);
 }
 
 static void _power_down(void)
@@ -578,21 +466,6 @@ static void _rx_pump(u32 max_us)
         if (now - t0 >= max_us)
             break;
     }
-}
-
-/* A set-up command and its Command Complete, waited for. */
-static bool _cmd_sync(u16 op, const void *packet, u32 len, u32 ms)
-{
-    u32 seq = s_cc.seq;
-    s_ncmd = 1;
-    _cmd_now(op, packet, len);
-    u32 end = get_tmr_ms() + ms;
-    while ((s32)(end - get_tmr_ms()) > 0) {
-        _rx_pump(2000);
-        if (s_cc.seq != seq && s_cc.op == op)
-            return s_cc.status == 0;
-    }
-    return false;
 }
 
 /* ---- devices ---------------------------------------------------------------- */
@@ -1481,164 +1354,108 @@ static void _event(u8 code, const u8 *packet, u32 n)
 }
 
 
-static bool _baud_up(void)
+/* Both sides are cached. */
+static void _dcache_flush(const void *addr, u32 len)
 {
-    static const u8 rate[6] = { 0, 0, BT_FAST_BAUD & 0xFF, (BT_FAST_BAUD >> 8) & 0xFF,
-                                (BT_FAST_BAUD >> 16) & 0xFF, 0 };
-    if (!_cmd_sync(OP_UPDATE_BAUD, rate, sizeof(rate), 500))
-        return false;
-    msleep(5);
-    _uart_cfg(BT_FAST_BAUD, 0);
-    _uart_flush(FCR_TRIG8);
-    uart_set_mode(BT_UART, UART_MCR_RTS_EN | UART_MCR_CTS_EN);
-    return true;
+    for (uptr p = (uptr)addr & ~63; p < (uptr)addr + len; p += 64)
+        __asm__ volatile("dc civac, %0" :: "r"(p));
+    __asm__ volatile("dsb sy" ::: "memory");
 }
 
-static int _patch_load(void)
+static bool _boot_done(void)
 {
-    if (s_no_patch)
-        return 0;
-
-    bool mounted = sd_get_card_mounted();
-    if (!mounted && sd_mount())
-        return 0;
-    u32 size = 0;
-    u8 *hcd = sd_file_read(PATCH_PATH, &size);
-    if (!mounted)
-        sd_unmount();
-
-    int res = 0;
-    if (hcd && _cmd_sync(OP_MINIDRIVER, NULL, 0, 500)) {
-        msleep(50);
-        res = 1;
-        u32 o = 0;
-        for (; o + 3 <= size && o + 3 + hcd[o + 2] <= size; o += 3 + hcd[o + 2]) {
-            u16 op = hcd[o] | hcd[o + 1] << 8;
-            if (!_cmd_sync(op, hcd + o + 3, hcd[o + 2], 1000)) {
-                res = -1;
-                break;
-            }
-        }
-        msleep(250);
-    }
-    free(hcd);
-    return res;
+    _dcache_flush((void *)&BOOT->done, 64);
+    return BOOT->done == BOOT->seq;
 }
 
-bool gui_bt_open(void)
+static void _boot_start(void)
 {
-    if (s_state != BT_OFF && s_state != BT_FAILED)
-        return true;
     memset(&s_rx, 0, sizeof(s_rx));
     s_dev_n = 0;
     s_pending = -1;
-
     s_ncmd = 1;
     s_acl_credits = 1;
     _links_reset();
 
     _power_up();
 
-    bool ok = false;
-    for (u32 t = 0; t < 3 && !ok; t++)
-        ok = _cmd_sync(OP_RESET, NULL, 0, BT_RESET_MS);
-    if (!ok) {
-        _power_down();
-        s_state = BT_FAILED;
-        return false;
-    }
-
-    msleep(100);
-
-    _uart_flush(FCR_TRIG8);
-    uart_set_mode(BT_UART, UART_MCR_RTS_EN | UART_MCR_CTS_EN);
-
-    bool fast = !s_slow && _baud_up();
-
-    int patched = _patch_load();
-    if (patched < 0) {
-        /* Half loaded: start over without it. */
-        s_no_patch = true;
-        _power_down();
-        s_state = BT_FAILED;
-        return false;
-    }
-    if (patched) {
-        /* It restarted, at the slow rate. */
-        _uart_cfg(115200, 0);
-        _uart_flush(FCR_TRIG8);
-        uart_set_mode(BT_UART, UART_MCR_RTS_EN | UART_MCR_CTS_EN);
-        if (!_cmd_sync(OP_RESET, NULL, 0, BT_RESET_MS)) {
-            s_no_patch = true;
-            _power_down();
-            s_state = BT_FAILED;
-            return false;
-        }
-        msleep(100);
-        fast = !s_slow && _baud_up();
-    }
-
-    /* The console's own address, so controllers paired in HOS call us. */
-    u8 host[6];
-    if (bt_keys_host(host))
-        _cmd_sync(OP_WRITE_BDADDR, host, sizeof(host), 500);
-
-    if (_cmd_sync(OP_READ_BDADDR, NULL, 0, 500))
-        memcpy(s_local, s_cc.ret, 6);
-    else if (fast) {
-        s_slow = true;
-        _power_down();
-        s_state = BT_FAILED;
-        return false;
-    }
-    if (_cmd_sync(OP_READ_BUFFER, NULL, 0, 500)) {
-        s_acl_credits = s_cc.ret[3] | s_cc.ret[4] << 8;
-        if (!s_acl_credits)
-            s_acl_credits = 1;
-    }
-    char a[20], buf[96];
-    if (_cmd_sync(OP_READ_VERSION, NULL, 0, 500)) {
-        s_printf(buf, "firmware: HCI %d rev %04X, LMP %d sub %04X, maker %04X",
-                 s_cc.ret[0], s_cc.ret[1] | s_cc.ret[2] << 8, s_cc.ret[3],
-                 s_cc.ret[6] | s_cc.ret[7] << 8, s_cc.ret[4] | s_cc.ret[5] << 8);
-    }
-    if (_cmd_sync(OP_READ_FEATURES, NULL, 0, 500)) {
-        s_printf(buf, "simple pairing in the radio: %s",
-                 (s_cc.ret[6] & 0x08) ? "yes" : "NO");
-    }
-
-    static const u8 mask[8] = { 0xFF, 0xFF, 0xFB, 0xFF, 0x07, 0xF8, 0xBF, 0x1D };
-    static const u8 one = 1;
-    static const u8 page_scan = 0x02;
-    static const u8 page_activity[4] = { 0x00, 0x01, 0x12, 0x00 };
-    /* Allow role switch and sniff. */
-    static const u8 policy[2] = { 0x05, 0x00 };
-    static const struct { u16 op; const u8 *packet; u8 n; const char *what; } init[] = {
-        { OP_SET_EVENT_MASK, mask, 8, "the event mask" },
-        { OP_SSP_MODE,       &one, 1, "simple pairing" },
-        { OP_INQUIRY_MODE,   &one, 1, "inquiry with RSSI" },
-        { OP_LINK_POLICY,    policy, 2, "the default link policy" },
-        { OP_PAGE_SCAN_ACT,  page_activity, 4, "the page scan timing" },
-        { OP_PAGE_SCAN_TYPE, &one, 1, "interlaced page scan" },
-        { OP_SCAN_ENABLE,    &page_scan, 1, "page scan" },
-    };
-    for (u32 i = 0; i < ARRAY_SIZE(init); i++) {
-        if (!_cmd_sync(init[i].op, init[i].packet, init[i].n, 500)) {
-            s_printf(buf, "the radio refused %s (status %02X)", init[i].what,
-                     s_cc.op == init[i].op ? s_cc.status : 0xFF);
+    u32 size = 0;
+    if (!s_no_patch) {
+        bool mounted = sd_get_card_mounted();
+        if (mounted || !sd_mount()) {
+            s_hcd = sd_file_read(PATCH_PATH, &size);
+            if (!mounted)
+                sd_unmount();
         }
     }
-    s_ncmd = 1;
+    if (s_hcd)
+        _dcache_flush(s_hcd, size);
 
-    _addr_str(a, s_local);
-    s_printf(buf, "radio up, address %s, %d ACL buffers", a, s_acl_credits);
+    BOOT->hcd = (u32)(uptr)s_hcd;
+    BOOT->hcd_size = s_hcd ? size : 0;
+    BOOT->slow = s_slow;
+    BOOT->has_host = bt_keys_host((u8 *)BOOT->host);
+    BOOT->abort = 0;
+    BOOT->seq++;
+    _dcache_flush(BOOT, 64);
 
+    s_state = BT_OFF;
+    s_opening = true;
+}
+
+static void _boot_end(void)
+{
+    free(s_hcd);
+    s_hcd = NULL;
+    s_opening = false;
+}
+
+int gui_bt_open(void)
+{
+    if (!s_opening) {
+        if (s_state != BT_OFF && s_state != BT_FAILED)
+            return 1;
+        _boot_start();
+        return 0;
+    }
+
+    if (!_boot_done())
+        return 0;
+    _boot_end();
+
+    u32 result = BOOT->result;
+    if (result != BT_BOOT_OK) {
+        s_no_patch |= result == BT_BOOT_BAD_PATCH;
+        s_slow |= result == BT_BOOT_TOO_FAST;
+        _power_down();
+        s_state = BT_FAILED;
+        return -1;
+    }
+
+    memcpy(s_local, (const void *)BOOT->local, 6);
+    s_acl_credits = BOOT->acl_credits;
     s_state = BT_IDLE;
-    return true;
+    return 1;
+}
+
+bool gui_bt_opening(void)
+{
+    return s_opening;
 }
 
 void gui_bt_close(void)
 {
+    if (s_opening) {
+        BOOT->abort = 1;
+        _dcache_flush(BOOT, 64);
+        u32 end = get_tmr_ms() + 3000;
+        while (!_boot_done() && (s32)(end - get_tmr_ms()) > 0)
+            usleep(100);
+        _boot_end();
+        _power_down();
+        s_state = BT_OFF;
+        return;
+    }
     if (s_state == BT_OFF)
         return;
     if (s_powered && s_state != BT_FAILED) {
@@ -1699,7 +1516,7 @@ static void _link_poll(u32 now)
 
 void gui_bt_poll(void)
 {
-    if (s_state == BT_OFF || s_state == BT_FAILED)
+    if (s_opening || s_state == BT_OFF || s_state == BT_FAILED)
         return;
     _rx_pump(8000);     /* at most 8 ms of every poll */
 

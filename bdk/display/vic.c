@@ -787,7 +787,39 @@ int vic_blit(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32 x
 }
 
 #define VIC_PIX_FORMAT_Y8_U8_V8_N420 72
+#define VIC_PIX_FORMAT_Y8_U8V8_N420  67
 #define VIC_CHROMA_LOC_CENTER        1
+
+static void _vic_set_matrix(const s32 coeff[3][4], u32 r_shift)
+{
+	MatrixStruct matrix = {0};
+	matrix.enable  = 1;
+	matrix.r_shift = r_shift;
+	matrix.coeff00 = coeff[0][0]; matrix.coeff01 = coeff[0][1]; matrix.coeff02 = coeff[0][2]; matrix.coeff03 = coeff[0][3];
+	matrix.coeff10 = coeff[1][0]; matrix.coeff11 = coeff[1][1]; matrix.coeff12 = coeff[1][2]; matrix.coeff13 = coeff[1][3];
+	matrix.coeff20 = coeff[2][0]; matrix.coeff21 = coeff[2][1]; matrix.coeff22 = coeff[2][2]; matrix.coeff23 = coeff[2][3];
+	memcpy(vic_cfg.slots[0].colorMatrixStruct, &matrix, sizeof(matrix));
+}
+
+// Planes are given as for 3 planar input, v is unused with 2 planes.
+static int _vic_convert(u32 y, u32 u, u32 v, u32 dst)
+{
+	_vic_load_config(0xFFFFFFF0);
+
+	// Unused surface registers must hold something sane, VIC can hang otherwise.
+	for (u32 reg = VIC_SC_SFC0_BASE_LUMA(0); reg <= VIC_SC_SFC0_BASE_LUMA(0) + 0x3C; reg += 4)
+		_vic_write_priv(reg, y >> 8);
+	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0) + 4, u >> 8);
+	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0) + 8, v >> 8);
+	_vic_write_priv(VIC_BL_TARGET_BASADR, dst >> 8);
+	_vic_write_priv(VIC_BL_CONFIG, SLOTMASK(0x1F) | PROCESS_CFG_STRUCT_TRIGGER | SUBPARTITION_MODE);
+
+	int res = vic_wait_idle();
+	_vic_write_priv(VIC_FC_COMPOSE, COMPOSE_START);
+	res |= vic_wait_idle();
+
+	return res;
+}
 
 int vic_yuv_to_rgb(u32 y, u32 u, u32 v, u32 chroma_pitch, u32 dst, u32 width, u32 height,
 	const s32 coeff[3][4], u32 r_shift)
@@ -830,29 +862,56 @@ int vic_yuv_to_rgb(u32 y, u32 u, u32 v, u32 chroma_pitch, u32 dst, u32 width, u3
 	sfc->SlotChromaWidth     = chroma_pitch - 1;
 	sfc->SlotChromaHeight    = height / 2 - 1;
 
-	MatrixStruct matrix = {0};
-	matrix.enable  = 1;
-	matrix.r_shift = r_shift;
-	matrix.coeff00 = coeff[0][0]; matrix.coeff01 = coeff[0][1]; matrix.coeff02 = coeff[0][2]; matrix.coeff03 = coeff[0][3];
-	matrix.coeff10 = coeff[1][0]; matrix.coeff11 = coeff[1][1]; matrix.coeff12 = coeff[1][2]; matrix.coeff13 = coeff[1][3];
-	matrix.coeff20 = coeff[2][0]; matrix.coeff21 = coeff[2][1]; matrix.coeff22 = coeff[2][2]; matrix.coeff23 = coeff[2][3];
-	memcpy(vic_cfg.slots[0].colorMatrixStruct, &matrix, sizeof(matrix));
+	_vic_set_matrix(coeff, r_shift);
 
-	_vic_load_config(0xFFFFFFF0);
+	return _vic_convert(y, u, v, dst);
+}
 
-	// Unused surface registers must hold something sane, VIC can hang otherwise.
-	for (u32 reg = VIC_SC_SFC0_BASE_LUMA(0); reg <= VIC_SC_SFC0_BASE_LUMA(0) + 0x3C; reg += 4)
-		_vic_write_priv(reg, y >> 8);
-	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0) + 4, u >> 8);
-	_vic_write_priv(VIC_SC_SFC0_BASE_LUMA(0) + 8, v >> 8);
-	_vic_write_priv(VIC_BL_TARGET_BASADR, dst >> 8);
-	_vic_write_priv(VIC_BL_CONFIG, SLOTMASK(0x1F) | PROCESS_CFG_STRUCT_TRIGGER | SUBPARTITION_MODE);
+int vic_nv12_to_rgb(u32 y, u32 uv, u32 pitch, u32 surface_h, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h,
+	const s32 coeff[3][4], u32 r_shift)
+{
+	memset(&vic_cfg, 0, sizeof(vic_config_t));
+	vic_resize_loaded = false;
 
-	int res = vic_wait_idle();
-	_vic_write_priv(VIC_FC_COMPOSE, COMPOSE_START);
-	res |= vic_wait_idle();
+	vic_cfg.out_sfc_cfg.OutPixelFormat   = VIC_PIX_FORMAT_X8R8G8B8;
+	vic_cfg.out_sfc_cfg.OutBlkKind       = BLK_KIND_PITCH;
+	vic_cfg.out_sfc_cfg.OutSurfaceWidth  = dst_w - 1;
+	vic_cfg.out_sfc_cfg.OutSurfaceHeight = dst_h - 1;
+	vic_cfg.out_sfc_cfg.OutLumaWidth     = dst_w - 1;
+	vic_cfg.out_sfc_cfg.OutLumaHeight    = dst_h - 1;
+	vic_cfg.out_cfg.TargetRectRight      = dst_w - 1;
+	vic_cfg.out_cfg.TargetRectBottom     = dst_h - 1;
 
-	return res;
+	SlotConfig *slot = &vic_cfg.slots[0].slot_cfg;
+	slot->SlotEnable       = 1;
+	slot->SoftClampLow     = SOFT_CLAMP_MIN;
+	slot->SoftClampHigh    = SOFT_CLAMP_MAX;
+	slot->PlanarAlpha      = ALPHA_1_0;
+	slot->ConstantAlpha    = 1;
+	slot->FrameFormat      = FORMAT_PROGRESSIVE;
+	slot->FilterLengthX    = FILTER_BILINEAR;
+	slot->FilterLengthY    = FILTER_BILINEAR;
+	slot->SourceRectRight  = (src_w - 1) << 16;
+	slot->SourceRectBottom = (src_h - 1) << 16;
+	slot->DestRectRight    = dst_w - 1;
+	slot->DestRectBottom   = dst_h - 1;
+
+	SlotSurfaceConfig *sfc = &vic_cfg.slots[0].slot_sfc_cfg;
+	sfc->SlotPixelFormat     = VIC_PIX_FORMAT_Y8_U8V8_N420;
+	sfc->SlotChromaLocVert   = VIC_CHROMA_LOC_CENTER;
+	sfc->SlotBlkKind         = BLK_KIND_GENERIC_16BX2;
+	sfc->SlotBlkHeight       = 1; // 2 GOBs.
+	sfc->SlotCacheWidth      = CACHE_WIDTH_64BX4;
+	sfc->SlotSurfaceWidth    = src_w - 1;
+	sfc->SlotSurfaceHeight   = src_h - 1;
+	sfc->SlotLumaWidth       = pitch - 1;
+	sfc->SlotLumaHeight      = surface_h - 1;
+	sfc->SlotChromaWidth     = pitch / 2 - 1;
+	sfc->SlotChromaHeight    = surface_h / 2 - 1;
+
+	_vic_set_matrix(coeff, r_shift);
+
+	return _vic_convert(y, uv, uv, dst);
 }
 
 int vic_resize_end()

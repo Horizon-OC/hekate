@@ -69,6 +69,9 @@ int  vic_resize_begin();
 int  vic_resize(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32 filter);
 int  vic_blit(u32 src, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h, u32 x, u32 y, u32 w, u32 h);
 int  vic_yuv_to_rgb(u32 y, u32 u, u32 v, u32 chroma_pitch, u32 dst, u32 width, u32 height, const s32 coeff[3][4], u32 r_shift);
+// NV12 in block linear layout with 2 GOBs per block, scaled to dst_w x dst_h.
+int  vic_nv12_to_rgb(u32 y, u32 uv, u32 pitch, u32 surface_h, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h,
+	const s32 coeff[3][4], u32 r_shift);
 int  vic_resize_end();
 int  vic_wait_idle_poll(void (*service)(void));
 int  vic_compose_poll(void (*service)(void));

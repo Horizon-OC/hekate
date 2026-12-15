@@ -45,6 +45,12 @@ if exist "%BTPATCH%" (
     copy /y "%BTPATCH%" "%SD%\bootloader\sys\BCM4356A3.hcd" >nul
 )
 
+set "NVDECFW=%ROOT%thirdparty\tegra210_nvdec\nvdec.bin"
+if exist "%NVDECFW%" (
+    echo Copying the video decoder firmware to %SD%\bootloader\sys...
+    copy /y "%NVDECFW%" "%SD%\bootloader\sys\nvdec.bin" >nul
+)
+
 echo.
 echo Deploy complete.
 echo   %SD%\payload.bin

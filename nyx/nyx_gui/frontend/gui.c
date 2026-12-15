@@ -115,9 +115,15 @@ static jc_lv_driver_t jc_drv_ctx;
 
 gui_status_bar_ctx status_bar;
 
-static void _nyx_disp_init()
+// VIC, set up to rotate the UI. Nothing is shown yet.
+void gui_vic_prepare(void)
 {
+	static bool prepared = false;
 	vic_surface_t vic_sfc;
+
+	if (prepared)
+		return;
+	prepared = true;
 	vic_sfc.src_buf  = NYX_FB2_ADDRESS;
 	vic_sfc.dst_buf  = NYX_FB_ADDRESS;
 	vic_sfc.width    = 1280;
@@ -128,6 +134,11 @@ static void _nyx_disp_init()
 	// Set hardware rotation via VIC.
 	vic_init();
 	vic_set_surface(&vic_sfc);
+}
+
+static void _nyx_disp_init()
+{
+	gui_vic_prepare();
 
 	// Turn off backlight to hide the transition.
 	display_backlight_brightness(0, 1000);
@@ -3052,12 +3063,6 @@ static void _joycon_boot_init(void *unused)
 	jc_init_hw();
 }
 
-static void _bt_keys_boot_sync(void *unused)
-{
-	(void)unused;
-	gui_bt_pair_sync_keys();
-}
-
 void nyx_load_and_run()
 {
 	memset(&system_tasks, 0, sizeof(system_maintenance_tasks_t));
@@ -3078,9 +3083,6 @@ void nyx_load_and_run()
 		lv_task_t *task_jc_init_hw = lv_task_create(_joycon_boot_init, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL);
 		lv_task_once(task_jc_init_hw);
 	}
-	// Once the Joy-Cons had time to connect.
-	lv_task_t *task_bt_keys = lv_task_create(_bt_keys_boot_sync, 5000, LV_TASK_PRIO_LOWEST, NULL);
-	lv_task_once(task_bt_keys);
 	lv_indev_drv_t indev_drv_jc;
 	lv_indev_drv_init(&indev_drv_jc);
 	indev_drv_jc.type = LV_INDEV_TYPE_POINTER;

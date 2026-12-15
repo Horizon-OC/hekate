@@ -20,6 +20,7 @@
 #include <mem/mariko_mtc.h>
 
 #include "cpu0_host.h"
+#include "bt_boot.h"
 #include "../nyx_gui/config.h"
 #include "../nyx_gui/gfx/gfx.h"
 
@@ -96,12 +97,46 @@ static void _handle_request(u32 req, u32 arg)
 	_fail("Bad CPU0->BPMP request");
 }
 
+static u32 _start, _trained, _stopping;
+
+static void _service()
+{
+	volatile cpu0_mbox_t *mb = (volatile cpu0_mbox_t *)CPU0_MBOX_ADDR;
+
+	bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
+	_log_flush();
+
+	if (mb->state == CPU0_MBOX_FAULT)
+		_fail("CPU0 FAULT!");
+
+	if (mb->req)
+		_handle_request(mb->req, mb->req_arg);
+
+	u32 now = get_tmr_ms();
+	if (mb->stopping && !_stopping)
+		_stopping = now;
+	if (_stopping && now - _stopping > CPU0_STOP_MS)
+		_fail("Failed to shut down");
+
+	if (!mb->magic && now - _start > CPU0_START_MS)
+		_fail("CPU0 did not start!");
+
+	if (now - _trained >= EMC_PERIODIC_TRAIN_MS) {
+		minerva_periodic_training();
+		MarikoPeriodicTraining();
+		_trained = now;
+	}
+}
+
 void cpu0_host_run()
 {
 	volatile cpu0_mbox_t *mb = (volatile cpu0_mbox_t *)CPU0_MBOX_ADDR;
 	u32 size = cpu0_blob_end - cpu0_blob_start;
 
+	bt_boot_t *bt = (bt_boot_t *)CPU0_BT_ADDR;
+
 	memset((void *)mb, 0, sizeof(cpu0_mbox_t));
+	memset(bt, 0, sizeof(bt_boot_t));
 	memset((void *)CPU0_LOG_ADDR, 0, sizeof(cpu0_log_t));
 	_log_sent = 0;
 	// Read before CPU0 starts CL-DVFS on the PMIC's bus. this is needed as otherwise a race will occur between CL-DVFS and UI
@@ -111,35 +146,16 @@ void cpu0_host_run()
 
 	ccplex_boot_cpu0(CPU0_IMG_BASE, false); // AArch64.
 
-	u32 start = get_tmr_ms();
-	u32 trained = start;
-	u32 stopping = 0;
+	_start = get_tmr_ms();
+	_trained = _start;
+	_stopping = 0;
 
 	while (true)
 	{
-		bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
-		_log_flush();
+		_service();
 
-		if (mb->state == CPU0_MBOX_FAULT)
-			_fail("CPU0 FAULT!");
-
-		if (mb->req)
-			_handle_request(mb->req, mb->req_arg);
-
-		u32 now = get_tmr_ms();
-		if (mb->stopping && !stopping)
-			stopping = now;
-		if (stopping && now - stopping > CPU0_STOP_MS)
-			_fail("Failed to shut down");
-
-		if (!mb->magic && now - start > CPU0_START_MS)
-			_fail("CPU0 did not start!");
-
-		if (now - trained >= EMC_PERIODIC_TRAIN_MS) {
-			minerva_periodic_training();
-			MarikoPeriodicTraining();
-			trained = now;
-		}
+		if (bt->seq != bt->done)
+			bt_boot_run(bt, _service);
 
 		usleep(1000);
 	}
