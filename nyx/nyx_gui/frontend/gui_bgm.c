@@ -46,6 +46,13 @@ static u32 bgm_started = 0; // and when.
 static bool bgm_playing = false;
 static bool bgm_video = false;     // The source is the wallpaper's audio track,
 static bool bgm_video_run = false; // which only plays while the wallpaper does.
+static bool bgm_player_on = false;
+static u32 bgm_player_vol = 50;
+
+static u32 _bgm_volume()
+{
+	return bgm_player_on ? bgm_player_vol : n_cfg.bgm_volume;
+}
 static lv_task_t *bgm_wrap_task = NULL;
 static lv_obj_t* bgm_vol_lbl = NULL;
 
@@ -192,7 +199,7 @@ static void _vs_sync(u32 ms)
 	if (ms < vs_from || vs_written < VS_PREFILL)
 		return;
 
-	audio_set_digital_volume(n_cfg.bgm_volume);
+	audio_set_digital_volume(_bgm_volume());
 	vs_filling = false;
 	vs_playing = audio_bgm_start(bgm_buf, VS_RING * 4, VS_RATE);
 	vs_started = get_tmr_ms();
@@ -320,7 +327,7 @@ static void _bgm_play()
 	if (!bgm_bytes || bgm_paused || bgm_held || (bgm_video && !bgm_video_run))
 		return;
 
-	audio_set_digital_volume(n_cfg.bgm_volume);
+	audio_set_digital_volume(_bgm_volume());
 
 	// HDA wants 128 byte alignment, and something left to play.
 	bgm_from = bgm_pos & ~127;
@@ -520,11 +527,8 @@ void bgm_video_sync(bool playing, u32 ms)
 	_bgm_play();
 }
 
-void bgm_video_stop()
+static void _bgm_reset()
 {
-	if (!bgm_video)
-		return;
-
 	_bgm_load_stop();
 	_bgm_halt();
 	if (vs_task)
@@ -536,8 +540,33 @@ void bgm_video_stop()
 	bgm_video = false;
 	bgm_bytes = 0;
 	bgm_pos = 0;
+}
 
+void bgm_video_stop()
+{
+	if (!bgm_video)
+		return;
+
+	_bgm_reset();
 	bgm_boot_start();
+}
+
+void bgm_player(bool on)
+{
+	_bgm_reset();
+	bgm_player_on = on;
+}
+
+u32 bgm_player_volume()
+{
+	return bgm_player_vol;
+}
+
+void bgm_player_set_volume(u32 pct)
+{
+	bgm_player_vol = MIN(pct, 100);
+	if (bgm_player_on && (bgm_playing || vs_playing))
+		audio_set_digital_volume(bgm_player_vol);
 }
 
 static const char *_bgm_load_start(const char *path)
@@ -660,7 +689,7 @@ void bgm_remove()
 
 void bgm_boot_start()
 {
-	if (n_cfg.bgm_path[0] && !bgm_video)
+	if (n_cfg.bgm_path[0] && !bgm_video && !bgm_player_on)
 		_bgm_load_start(n_cfg.bgm_path);
 }
 
@@ -675,7 +704,7 @@ static lv_res_t _bgm_slider_action(lv_obj_t *slider)
 {
 	n_cfg.bgm_volume = lv_slider_get_value(slider);
 	if (bgm_bytes || vs_playing)
-		audio_set_digital_volume(n_cfg.bgm_volume);
+		audio_set_digital_volume(_bgm_volume());
 	_bgm_update_vol_label();
 
 	return LV_RES_OK;

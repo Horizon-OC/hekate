@@ -365,6 +365,27 @@ static u32 wp_vic_w;
 static bool tv_compose; // VIC composites the TV picture, not the console's.
 static u32 tv_back;
 
+/* The panel is composited into the buffer it isn't scanning out, and flipped
+ * to it. The display controller takes the new address at vblank. */
+static void _disp_panel_compose(void)
+{
+	static const u32 fb[2] = { NYX_FB_ADDRESS, NYX_FB_FLIP_ADDRESS };
+	static u32 front;
+
+	// Until the last flip has happened, the other buffer is still on screen.
+	u32 started = get_tmr_us();
+	while ((DISPLAY_A(DC_CMD_STATE_CONTROL) & WIN_A_ACT_REQ) && (u32)(get_tmr_us() - started) < 40000)
+		gui_bt_pair_poll();
+
+	vic_set_target(fb[front ^ 1]);
+	vic_compose_poll(gui_bt_pair_poll);
+	if (vic_wait_idle_poll(gui_bt_pair_poll))
+		return;
+
+	front ^= 1;
+	display_set_framebuffer(0, (void *)fb[front]);
+}
+
 static void _disp_compose(void)
 {
 	u32 bg_w = 1280, bg_h = 720;
@@ -385,12 +406,12 @@ static void _disp_compose(void)
 		vic_set_target(tv_frame);
 	}
 
-	vic_compose_poll(gui_bt_pair_poll);
-
 	if (tv_compose) {
+		vic_compose_poll(gui_bt_pair_poll);
 		vic_wait_idle_poll(gui_bt_pair_poll);
 		dpout_video_flip(tv_frame);
-	}
+	} else
+		_disp_panel_compose();
 	_fps_frames++;
 }
 
@@ -426,6 +447,11 @@ static void _disp_layer_off(void)
 	lv_vmap_set_punch(NULL);
 	lv_obj_invalidate(lv_scr_act());
 	lv_refr_now();
+}
+
+void gui_wallpaper_layer_off(void)
+{
+	_disp_layer_off();
 }
 
 void gui_wallpaper_sync(void)

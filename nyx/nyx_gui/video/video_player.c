@@ -220,6 +220,63 @@ int video_open_stream(video_read_t read, uint64_t size, uint32_t *fps)
 	return _open(NULL, read, size, fps);
 }
 
+static AVRational _frame_rate(void)
+{
+	AVRational rate = av_guess_frame_rate(v.fmt, v.fmt->streams[v.stream], NULL);
+	if (rate.num <= 0 || rate.den <= 0)
+		rate = (AVRational){ 30, 1 };
+
+	return rate;
+}
+
+static uint32_t _frame_index(int64_t pts)
+{
+	const AVStream *stream = v.fmt->streams[v.stream];
+	if (pts == AV_NOPTS_VALUE)
+		return 0;
+	if (stream->start_time != AV_NOPTS_VALUE)
+		pts -= stream->start_time;
+	if (pts < 0)
+		return 0;
+
+	return av_rescale_q(pts, stream->time_base, av_inv_q(_frame_rate()));
+}
+
+uint32_t video_frames(void)
+{
+	if (!v.fmt)
+		return 0;
+
+	int64_t frames = v.fmt->streams[v.stream]->nb_frames;
+	if (frames <= 0 && v.fmt->duration > 0)
+	{
+		AVRational rate = _frame_rate();
+		frames = av_rescale(v.fmt->duration, rate.num, (int64_t)rate.den * AV_TIME_BASE);
+	}
+
+	return frames > 0 ? frames : 0;
+}
+
+int video_seek(uint32_t frame)
+{
+	if (!v.codec)
+		return -1;
+
+	const AVStream *stream = v.fmt->streams[v.stream];
+	int64_t ts = av_rescale_q(frame, av_inv_q(_frame_rate()), stream->time_base);
+	if (stream->start_time != AV_NOPTS_VALUE)
+		ts += stream->start_time;
+
+	if (av_seek_frame(v.fmt, v.stream, ts, AVSEEK_FLAG_BACKWARD) < 0)
+		return -1;
+
+	avcodec_flush_buffers(v.codec);
+	av_frame_unref(v.frame);
+	v.draining = 0;
+
+	return 0;
+}
+
 int video_next(video_frame_t *out)
 {
 	if (!v.codec)
@@ -244,6 +301,7 @@ int video_next(video_frame_t *out)
 			out->height         = f->height;
 			out->pitch          = f->linesize[0];
 			out->surface_height = (f->data[1] - f->data[0]) / f->linesize[0];
+			out->index          = _frame_index(f->best_effort_timestamp);
 			return 0;
 		}
 

@@ -23,6 +23,7 @@
 #include "../config.h"
 #include "gui_tools_files.h"
 #include "gui_bgm.h"
+#include "gui_wallpaper.h"
 #include "gui_download.h"
 #include <libs/fatfs/ff.h>
 
@@ -957,6 +958,288 @@ static void _fm_view_text(void)
 	free(text);
 }
 
+static bool _fm_is_video(const char *name)
+{
+	return _fm_ext_is(name, "mp4") || _fm_ext_is(name, "mkv") || _fm_ext_is(name, "webm") ||
+		   _fm_ext_is(name, "mov") || _fm_ext_is(name, "avi");
+}
+
+
+#define FM_VP_HIDE_MS 3000
+
+static struct
+{
+	lv_obj_t *root;
+	lv_obj_t *bar;
+	lv_obj_t *play_lbl;
+	lv_obj_t *time_lbl;
+	lv_obj_t *seek;
+	lv_obj_t *vol;
+	lv_obj_t *hdr; // OLED only.
+	lv_task_t *task;
+	u32 touched;
+	bool dragging;
+} fm_vp;
+
+static bool fm_vp_vivid = false;
+
+static void _fm_vp_color_mode(bool vivid)
+{
+	u8 mode = vivid ? DCS_SM_COLOR_MODE_VIVID : DCS_SM_COLOR_MODE_BASIC;
+	display_dsi_vblank_write(MIPI_DCS_PRIV_SM_SET_COLOR_MODE, 1, &mode);
+}
+
+static void _fm_vp_show(bool show)
+{
+	lv_obj_set_hidden(fm_vp.bar, !show);
+	if (fm_vp.hdr)
+		lv_obj_set_hidden(fm_vp.hdr, !show);
+}
+
+static void _fm_vp_wake(void)
+{
+	fm_vp.touched = get_tmr_ms();
+	_fm_vp_show(true);
+}
+
+static lv_res_t _fm_vp_hdr_action(lv_obj_t *btn)
+{
+	fm_vp_vivid = !fm_vp_vivid;
+	_fm_vp_color_mode(fm_vp_vivid);
+	lv_label_set_text(lv_obj_get_child(btn, NULL), fm_vp_vivid ? "HDR: On" : "HDR: Off");
+	_fm_vp_wake();
+
+	return LV_RES_OK;
+}
+
+static void _fm_vp_time(char *out, u32 ms)
+{
+	u32 s = ms / 1000;
+	if (s >= 3600)
+		s_printf(out, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+	else
+		s_printf(out, "%d:%02d", s / 60, s % 60);
+}
+
+static void _fm_vp_update(void *unused)
+{
+	u32 length = gui_player_length();
+	u32 pos = gui_player_position();
+
+	bool dragged = lv_slider_is_dragged(fm_vp.seek);
+	if (dragged)
+	{
+		_fm_vp_wake();
+		pos = (u64)lv_slider_get_value(fm_vp.seek) * length / 1000;
+	}
+	else if (fm_vp.dragging)
+	{
+		// Let go: go there.
+		pos = (u64)lv_slider_get_value(fm_vp.seek) * length / 1000;
+		gui_player_seek(pos);
+	}
+	else if (length)
+		lv_bar_set_value(fm_vp.seek, (u64)pos * 1000 / length);
+	fm_vp.dragging = dragged;
+
+	if (lv_slider_is_dragged(fm_vp.vol))
+		_fm_vp_wake();
+
+	char now[16], total[16], text[40];
+	_fm_vp_time(now, pos);
+	_fm_vp_time(total, length);
+	s_printf(text, "%s / %s", now, total);
+	if (strcmp(text, lv_label_get_text(fm_vp.time_lbl)))
+		lv_label_set_text(fm_vp.time_lbl, text);
+
+	const char *icon = gui_player_paused() ? "Play" : "Pause";
+	if (strcmp(icon, lv_label_get_text(fm_vp.play_lbl)))
+		lv_label_set_text(fm_vp.play_lbl, icon);
+
+	if (!gui_player_paused() && !lv_obj_get_hidden(fm_vp.bar) && get_tmr_ms() - fm_vp.touched > FM_VP_HIDE_MS)
+		_fm_vp_show(false);
+}
+
+static void _fm_vp_toggle_pause(void)
+{
+	gui_player_pause(!gui_player_paused());
+	_fm_vp_wake();
+}
+
+static lv_res_t _fm_vp_play_action(lv_obj_t *btn)
+{
+	_fm_vp_toggle_pause();
+
+	return LV_RES_OK;
+}
+
+static lv_res_t _fm_vp_tap_action(lv_obj_t *btn)
+{
+	if (lv_obj_get_hidden(fm_vp.bar))
+		_fm_vp_wake();
+	else
+		_fm_vp_show(false);
+
+	return LV_RES_OK;
+}
+
+static lv_res_t _fm_vp_vol_action(lv_obj_t *slider)
+{
+	bgm_player_set_volume(lv_slider_get_value(slider));
+	_fm_vp_wake();
+
+	return LV_RES_OK;
+}
+
+static void _fm_vp_dpad(int dir)
+{
+	u32 pos = gui_player_position();
+	u32 vol = bgm_player_volume();
+
+	switch (dir)
+	{
+	case NYX_DPAD_LEFT:  gui_player_seek(pos > 10000 ? pos - 10000 : 0); break;
+	case NYX_DPAD_RIGHT: gui_player_seek(pos + 10000); break;
+	case NYX_DPAD_UP:    bgm_player_set_volume(vol + 5); break;
+	case NYX_DPAD_DOWN:  bgm_player_set_volume(vol > 5 ? vol - 5 : 0); break;
+	}
+
+	lv_bar_set_value(fm_vp.vol, bgm_player_volume());
+	_fm_vp_wake();
+}
+
+static lv_res_t _fm_vp_close(lv_obj_t *btn)
+{
+	nyx_jc_y_action = NULL;
+	nyx_jc_dpad_action = NULL;
+	close_btn = NULL;
+
+	if (fm_vp.hdr && fm_vp_vivid)
+		_fm_vp_color_mode(false);
+
+	lv_task_del(fm_vp.task);
+	lv_obj_del(fm_vp.root);
+	memset(&fm_vp, 0, sizeof(fm_vp));
+
+	gui_player_close();
+
+	lv_obj_set_hidden(status_bar.bar_bg, false);
+	lv_obj_set_hidden(status_bar.line_top, false);
+	lv_obj_set_hidden(status_bar.line_bottom, false);
+	lv_obj_invalidate(lv_scr_act());
+
+	return LV_RES_INV;
+}
+
+static void _fm_vp_open_task(void *unused)
+{
+	if (fm_vp.root)
+		return;
+
+	char path[FM_PATH_SIZE];
+	_fm_join(path, fm.cwd, fm.sel);
+
+	if (!gui_player_open(path))
+	{
+		_fm_msg("#FFDD00 This video can't be played.#");
+		return;
+	}
+
+	lv_obj_set_hidden(status_bar.bar_bg, true);
+	lv_obj_set_hidden(status_bar.line_top, true);
+	lv_obj_set_hidden(status_bar.line_bottom, true);
+
+	static lv_style_t clear, shade;
+	lv_style_copy(&clear, &lv_style_transp);
+	clear.body.padding.hor = 0;
+	clear.body.padding.ver = 0;
+	lv_style_copy(&shade, &lv_style_plain);
+	shade.body.main_color = LV_COLOR_HEX(0x000000);
+	shade.body.grad_color = shade.body.main_color;
+	shade.body.opa = LV_OPA_60;
+	shade.body.radius = 6;
+
+	lv_obj_t *root = lv_obj_create(lv_scr_act(), NULL);
+	lv_obj_set_style(root, &clear);
+	lv_obj_set_size(root, LV_HOR_RES, LV_VER_RES);
+	fm_vp.root = root;
+
+	lv_obj_t *img = lv_img_create(root, NULL);
+	lv_img_set_src(img, gui_player_image());
+	lv_obj_set_pos(img, 0, 0);
+
+	lv_obj_t *tap = lv_btn_create(root, NULL);
+	for (u32 i = 0; i < LV_BTN_STATE_NUM; i++)
+		lv_btn_set_style(tap, i, &clear);
+	lv_obj_set_size(tap, LV_HOR_RES, LV_VER_RES);
+	lv_btn_set_action(tap, LV_BTN_ACTION_CLICK, _fm_vp_tap_action);
+
+	lv_coord_t bar_h = LV_DPI * 3 / 2;
+	lv_obj_t *bar = lv_obj_create(root, NULL);
+	lv_obj_set_style(bar, &shade);
+	lv_obj_set_size(bar, LV_HOR_RES * 96 / 100, bar_h);
+	lv_obj_align(bar, NULL, LV_ALIGN_IN_BOTTOM_MID, 0, -LV_DPI / 6);
+	lv_obj_set_click(bar, true);
+	fm_vp.bar = bar;
+
+	lv_coord_t w = lv_obj_get_width(bar);
+
+	fm_vp.seek = lv_slider_create(bar, NULL);
+	lv_obj_set_size(fm_vp.seek, w - LV_DPI, LV_DPI / 4);
+	lv_obj_align(fm_vp.seek, NULL, LV_ALIGN_IN_TOP_MID, 0, LV_DPI / 4);
+	lv_slider_set_range(fm_vp.seek, 0, 1000);
+	lv_bar_set_value(fm_vp.seek, 0);
+
+	lv_obj_t *play_btn = lv_btn_create(bar, NULL);
+	lv_obj_set_size(play_btn, LV_DPI * 5 / 4, LV_DPI * 2 / 3);
+	lv_obj_align(play_btn, NULL, LV_ALIGN_IN_BOTTOM_LEFT, LV_DPI / 3, -LV_DPI / 8);
+	fm_vp.play_lbl = lv_label_create(play_btn, NULL);
+	lv_label_set_text(fm_vp.play_lbl, "Pause");
+	lv_btn_set_action(play_btn, LV_BTN_ACTION_CLICK, _fm_vp_play_action);
+
+	fm_vp.time_lbl = lv_label_create(bar, NULL);
+	lv_label_set_text(fm_vp.time_lbl, "0:00 / 0:00");
+	lv_obj_align(fm_vp.time_lbl, play_btn, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 3, 0);
+
+	lv_obj_t *close = lv_btn_create(bar, NULL);
+	lv_obj_set_size(close, LV_DPI * 2, LV_DPI * 2 / 3);
+	lv_obj_align(close, NULL, LV_ALIGN_IN_BOTTOM_RIGHT, -LV_DPI / 3, -LV_DPI / 8);
+	lv_obj_t *close_lbl = lv_label_create(close, NULL);
+	lv_label_set_text(close_lbl, SYMBOL_CLOSE" Close");
+	lv_btn_set_action(close, LV_BTN_ACTION_CLICK, _fm_vp_close);
+	close_btn = close;
+
+	fm_vp.vol = lv_slider_create(bar, NULL);
+	lv_obj_set_size(fm_vp.vol, LV_DPI * 2, LV_DPI / 4);
+	lv_obj_align(fm_vp.vol, close, LV_ALIGN_OUT_LEFT_MID, -LV_DPI / 2, 0);
+	lv_slider_set_range(fm_vp.vol, 0, 100);
+	lv_bar_set_value(fm_vp.vol, bgm_player_volume());
+	lv_slider_set_action(fm_vp.vol, _fm_vp_vol_action);
+
+	lv_obj_t *vol_icon = lv_label_create(bar, NULL);
+	lv_label_set_text(vol_icon, "Volume");
+	lv_obj_align(vol_icon, fm_vp.vol, LV_ALIGN_OUT_LEFT_MID, -LV_DPI / 4, 0);
+
+	if (display_get_decoded_panel_id() == PANEL_SAM_AMS699VC01)
+	{
+		fm_vp.hdr = lv_btn_create(root, NULL);
+		lv_obj_set_size(fm_vp.hdr, LV_DPI * 2, LV_DPI * 2 / 3);
+		lv_obj_align(fm_vp.hdr, NULL, LV_ALIGN_IN_TOP_RIGHT, -LV_DPI / 4, LV_DPI / 4);
+		lv_obj_t *hdr_lbl = lv_label_create(fm_vp.hdr, NULL);
+		lv_label_set_text(hdr_lbl, fm_vp_vivid ? "HDR: On" : "HDR: Off");
+		lv_btn_set_action(fm_vp.hdr, LV_BTN_ACTION_CLICK, _fm_vp_hdr_action);
+
+		if (fm_vp_vivid)
+			_fm_vp_color_mode(true);
+	}
+
+	nyx_jc_y_action = _fm_vp_toggle_pause;
+	nyx_jc_dpad_action = _fm_vp_dpad;
+
+	_fm_vp_wake();
+	fm_vp.task = lv_task_create(_fm_vp_update, 100, LV_TASK_PRIO_MID, NULL);
+}
+
 static lv_res_t _fm_entry_press(lv_obj_t *btn)
 {
 	fm_press_ms = get_tmr_ms();
@@ -1025,6 +1308,8 @@ static lv_res_t _fm_entry_action(lv_obj_t *btn)
 		}
 		else if (_fm_is_text(fm.sel))
 			_fm_view_text();
+		else if (_fm_is_video(fm.sel))
+			lv_task_once(lv_task_create(_fm_vp_open_task, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL));
 
 		return LV_RES_OK;
 	}
@@ -1532,12 +1817,6 @@ static lv_res_t _fm_tw_bgm(lv_obj_t *btn)
 		_fm_msg("#C7EA46 Background music set.#\nSet volume in Nyx settings");
 
 	return LV_RES_INV;
-}
-
-static bool _fm_is_video(const char *name)
-{
-	return _fm_ext_is(name, "mp4") || _fm_ext_is(name, "mkv") || _fm_ext_is(name, "webm") ||
-		   _fm_ext_is(name, "mov") || _fm_ext_is(name, "avi");
 }
 
 static lv_res_t _fm_wallpaper_reload_action(lv_obj_t *btns, const char *txt)

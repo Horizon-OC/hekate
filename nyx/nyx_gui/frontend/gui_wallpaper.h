@@ -22,6 +22,17 @@ void wallpaper_init();
 bool wallpaper_active();
 
 bool gui_wallpaper_layer(const void *frame);
+void gui_wallpaper_layer_off(void);
+
+// Plays a file in place of the wallpaper, on the same buffers.
+bool gui_player_open(const char *path);
+void gui_player_close(void);
+const void *gui_player_image(void);
+void gui_player_pause(bool pause);
+bool gui_player_paused(void);
+void gui_player_seek(u32 ms);
+u32  gui_player_position(void);
+u32  gui_player_length(void);
 
 void gui_wallpaper_sync(void);
 void gui_vic_prepare(void);

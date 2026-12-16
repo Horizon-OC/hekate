@@ -89,6 +89,9 @@
 #define  TV_FB_STRIDE      0x400000
 #define  TV_FB_COUNT              3
 
+// Second buffer for the panel, flipped with NYX_FB_ADDRESS. 0x384000.
+#define NYX_FB_FLIP_ADDRESS 0xF9C00000
+
 // Animated wallpaper. Shares the RAM disk, so only one of the two is in use.
 #define WP_FILE_ADDR   0x9A000000 // The compressed stream.
 #define  WP_FILE_SZ    0x10000000 // 256MB.

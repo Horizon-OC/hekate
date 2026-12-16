@@ -870,6 +870,12 @@ int vic_yuv_to_rgb(u32 y, u32 u, u32 v, u32 chroma_pitch, u32 dst, u32 width, u3
 int vic_nv12_to_rgb(u32 y, u32 uv, u32 pitch, u32 surface_h, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h,
 	const s32 coeff[3][4], u32 r_shift)
 {
+	return vic_nv12_to_rgb_rect(y, uv, pitch, surface_h, src_w, src_h, dst, dst_w, dst_h, 0, 0, dst_w, dst_h, coeff, r_shift);
+}
+
+int vic_nv12_to_rgb_rect(u32 y, u32 uv, u32 pitch, u32 surface_h, u32 src_w, u32 src_h, u32 dst, u32 dst_w, u32 dst_h,
+	u32 rect_x, u32 rect_y, u32 rect_w, u32 rect_h, const s32 coeff[3][4], u32 r_shift)
+{
 	memset(&vic_cfg, 0, sizeof(vic_config_t));
 	vic_resize_loaded = false;
 
@@ -879,8 +885,10 @@ int vic_nv12_to_rgb(u32 y, u32 uv, u32 pitch, u32 surface_h, u32 src_w, u32 src_
 	vic_cfg.out_sfc_cfg.OutSurfaceHeight = dst_h - 1;
 	vic_cfg.out_sfc_cfg.OutLumaWidth     = dst_w - 1;
 	vic_cfg.out_sfc_cfg.OutLumaHeight    = dst_h - 1;
-	vic_cfg.out_cfg.TargetRectRight      = dst_w - 1;
-	vic_cfg.out_cfg.TargetRectBottom     = dst_h - 1;
+	vic_cfg.out_cfg.TargetRectLeft       = rect_x;
+	vic_cfg.out_cfg.TargetRectRight      = rect_x + rect_w - 1;
+	vic_cfg.out_cfg.TargetRectTop        = rect_y;
+	vic_cfg.out_cfg.TargetRectBottom     = rect_y + rect_h - 1;
 
 	SlotConfig *slot = &vic_cfg.slots[0].slot_cfg;
 	slot->SlotEnable       = 1;
@@ -893,8 +901,10 @@ int vic_nv12_to_rgb(u32 y, u32 uv, u32 pitch, u32 surface_h, u32 src_w, u32 src_
 	slot->FilterLengthY    = FILTER_BILINEAR;
 	slot->SourceRectRight  = (src_w - 1) << 16;
 	slot->SourceRectBottom = (src_h - 1) << 16;
-	slot->DestRectRight    = dst_w - 1;
-	slot->DestRectBottom   = dst_h - 1;
+	slot->DestRectLeft     = rect_x;
+	slot->DestRectRight    = rect_x + rect_w - 1;
+	slot->DestRectTop      = rect_y;
+	slot->DestRectBottom   = rect_y + rect_h - 1;
 
 	SlotSurfaceConfig *sfc = &vic_cfg.slots[0].slot_sfc_cfg;
 	sfc->SlotPixelFormat     = VIC_PIX_FORMAT_Y8_U8V8_N420;

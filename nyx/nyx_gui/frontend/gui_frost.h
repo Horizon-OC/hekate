@@ -35,6 +35,7 @@ void gui_frost_backdrop_off(void);
 void gui_frost_set_strength(u32 strength);
 
 /* Opacity of the tint over the blur for the current strength. */
+void gui_frost_suspend(bool suspend);
 u8 gui_frost_tint_opa(void);
 
 /* Current wallpaper frame, or 0. */

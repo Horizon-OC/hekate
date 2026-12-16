@@ -43,6 +43,11 @@ bool bgm_video_start(u32 rate, u32 length_ms);
 void bgm_video_sync(bool playing, u32 ms);
 void bgm_video_stop();
 
+// While the player owns the audio, music stays off and its volume applies.
+void bgm_player(bool on);
+u32  bgm_player_volume();
+void bgm_player_set_volume(u32 pct);
+
 void bgm_pause();
 void bgm_resume();
 void bgm_hold(bool hold); // For output changes, on top of pause.

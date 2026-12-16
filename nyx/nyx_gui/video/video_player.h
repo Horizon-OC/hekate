@@ -27,6 +27,7 @@ typedef struct _video_frame_t
 	uint32_t height;
 	uint32_t pitch;
 	uint32_t surface_height;
+	uint32_t index; // Frame number in the file.
 } video_frame_t;
 
 // Returns the bytes read, or -1.
@@ -38,6 +39,12 @@ int video_open(const uint8_t *data, uint32_t size, uint32_t *fps);
 int video_open_stream(video_read_t read, uint64_t size, uint32_t *fps);
 
 int video_next(video_frame_t *out);
+
+// Frames in the open video, 0 if unknown.
+uint32_t video_frames(void);
+
+// Goes to the keyframe at or before the given frame.
+int video_seek(uint32_t frame);
 
 void video_close(void);
 

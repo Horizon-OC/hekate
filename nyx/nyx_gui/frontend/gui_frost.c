@@ -72,6 +72,7 @@ static u32 fs_strength;
 
 // VIC draws the frost. Off without a wallpaper layer.
 static bool fs_active;
+static bool fs_suspended;
 
 // VIC state: 0 not tried yet, 1 works, -1 failed.
 static s32 fs_vic;
@@ -863,7 +864,7 @@ bool gui_frost_ready(void)
 
 static void _tick(void *unused)
 {
-	bool on = fs_strength && gui_wallpaper_frame();
+	bool on = fs_strength && !fs_suspended && gui_wallpaper_frame();
 
 	if (on && !fs_vic)
 		fs_vic = _vic_calibrate() ? 1 : -1;
@@ -871,6 +872,13 @@ static void _tick(void *unused)
 	on = on && fs_vic > 0;
 	if (on != fs_active)
 		_set_active(on);
+}
+
+void gui_frost_suspend(bool suspend)
+{
+	fs_suspended = suspend;
+	if (suspend && fs_active)
+		_set_active(false);
 }
 
 void gui_frost_set_strength(u32 strength)

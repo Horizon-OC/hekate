@@ -43,6 +43,15 @@ static u32 fps;
 static u32 play;
 static u32 start_ms;
 
+// The file manager's video player, which takes the wallpaper's place.
+static bool player;
+static bool player_paused;
+static bool player_seeking;
+static bool player_landed; // The seek's first frame has come out.
+static u32 player_target;
+static u32 player_frames;
+static char stream_path[256];
+
 static bool _wallpaper_hidden()
 {
 	lv_obj_t *scr = lv_scr_act();
@@ -251,6 +260,8 @@ static bool _yuv_calibrate()
 	return true;
 }
 
+static bool _video_convert(const video_frame_t *frame, u32 *rgb);
+
 // Decodes the next frame of the video into a picture.
 static bool _video_frame(u32 *rgb)
 {
@@ -258,21 +269,91 @@ static bool _video_frame(u32 *rgb)
 	if (video_next(&video))
 		return false;
 
+	return _video_convert(&video, rgb);
+}
+
+static bool _video_convert(const video_frame_t *frame, u32 *rgb)
+{
+	video_frame_t video = *frame;
+
+	// The wallpaper fills the screen, the player keeps the aspect ratio.
+	u32 w = WP_WIDTH, h = WP_HEIGHT;
+	if (player && video.width && video.height) {
+		if (video.width * WP_HEIGHT > video.height * WP_WIDTH)
+			h = (video.height * WP_WIDTH / video.width) & ~1;
+		else
+			w = (video.width * WP_HEIGHT / video.height) & ~1;
+	}
+
 	if (!yuv_state)
 		yuv_state = _yuv_calibrate() ? 1 : -1;
 
 	if (yuv_state < 0 || vic_resize_begin())
 		return false;
 
-	int res = vic_nv12_to_rgb((u32)video.y, (u32)video.uv, video.pitch, video.surface_height,
-		video.width, video.height, (u32)rgb, WP_WIDTH, WP_HEIGHT, yuv_coeff, YUV_R_SHIFT);
+	int res = vic_nv12_to_rgb_rect((u32)video.y, (u32)video.uv, video.pitch, video.surface_height,
+		video.width, video.height, (u32)rgb, WP_WIDTH, WP_HEIGHT,
+		(WP_WIDTH - w) / 2, (WP_HEIGHT - h) / 2, w, h, yuv_coeff, YUV_R_SHIFT);
 	res |= vic_resize_end();
 
 	return !res;
 }
 
+static void _present(u32 *frame)
+{
+	wp_back ^= 1;
+	wp_dsc.data = (u8 *)frame;
+
+	if (!gui_wallpaper_layer(wp_dsc.data))
+		lv_obj_invalidate(lv_scr_act());
+}
+
+// Decodes from the keyframe up to the target, a few frames per call, and shows that one.
+static void _player_seek_step()
+{
+	for (u32 i = 0; i < 6; i++) {
+		video_frame_t video;
+		if (video_next(&video))
+			break;
+
+		// Landing after the end of the loop means the decoder wrapped.
+		if (player_landed && video.index == 0)
+			player_target = 0;
+		player_landed = true;
+
+		if (video.index < player_target)
+			continue;
+
+		u32 *frame = wp_rgb[wp_back];
+		if (_video_convert(&video, frame))
+			_present(frame);
+		break;
+	}
+}
+
 static void _video_anim(void *params)
 {
+	if (player && player_seeking) {
+		bgm_video_sync(false, 0);
+		if (!gui_wallpaper_readable())
+			return;
+
+		u8 *shown = (u8 *)wp_dsc.data;
+		_player_seek_step();
+		if (wp_dsc.data != shown) {
+			player_seeking = false;
+			play = player_target;
+			start_ms = get_tmr_ms() - (u64)play * 1000 / fps;
+		}
+		return;
+	}
+
+	if (player && player_paused) {
+		start_ms = get_tmr_ms() - (u64)play * 1000 / fps;
+		bgm_video_sync(false, 0);
+		return;
+	}
+
 	if (held || !gui_wallpaper_readable()) {
 		if (!held)
 			start_ms = get_tmr_ms() - (u64)play * 1000 / fps;
@@ -283,7 +364,7 @@ static void _video_anim(void *params)
 	u32 now = get_tmr_ms();
 
 	// The frames need VIC to become pictures. Also pause while covered.
-	if (!gui_vic_ready() || (wp_active && _wallpaper_hidden())) {
+	if (!gui_vic_ready() || (!player && wp_active && _wallpaper_hidden())) {
 		start_ms = now - (u64)play * 1000 / fps;
 		bgm_video_sync(false, 0);
 		return;
@@ -312,11 +393,7 @@ static void _video_anim(void *params)
 		return;
 	}
 
-	wp_back ^= 1;
-	wp_dsc.data = (u8 *)frame;
-
-	if (!gui_wallpaper_layer(wp_dsc.data))
-		lv_obj_invalidate(lv_scr_act());
+	_present(frame);
 }
 
 /*
@@ -361,7 +438,7 @@ static int _chunk_load(u64 offset)
 
 	UINT done = 0;
 	chunks[slot].length = 0;
-	if (f_open(&wp_fp, n_cfg.wallpaper_path, FA_READ) == FR_OK) {
+	if (f_open(&wp_fp, stream_path, FA_READ) == FR_OK) {
 		if (f_lseek(&wp_fp, offset) == FR_OK &&
 			f_read(&wp_fp, (u8 *)WP_FILE_ADDR + slot * WP_CHUNK_SZ, WP_CHUNK_SZ, &done) == FR_OK) {
 			chunks[slot].offset = offset;
@@ -402,11 +479,18 @@ static int _stream_read(void *buf, uint64_t offset, uint32_t len)
 
 static bool _open_file(const char *path)
 {
+	if (strlen(path) >= sizeof(stream_path))
+		return false;
+	strcpy(stream_path, path);
+	streaming = false;
+	memset(chunks, 0, sizeof(chunks));
+
 	if (f_open(&wp_fp, path, FA_READ) != FR_OK)
 		return false;
 
 	u64 length = f_size(&wp_fp);
-	bool whole = length <= WP_FILE_SZ;
+	// The player streams everything, so it opens right away.
+	bool whole = !player && length <= WP_FILE_SZ;
 	bool ok = length > 32;
 
 	UINT done = 0;
@@ -459,6 +543,132 @@ static void _video_init()
 
 	start_ms = get_tmr_ms();
 	anim_task = lv_task_create(_video_anim, 5, LV_TASK_PRIO_MID, NULL);
+}
+
+static void _video_init();
+
+static void _player_stop()
+{
+	if (anim_task)
+		lv_task_del(anim_task);
+	anim_task = NULL;
+
+	// The audio decoder goes first, it shares the video's memory.
+	bgm_player(player);
+	video_close();
+}
+
+void gui_player_close(void)
+{
+	if (!player)
+		return;
+
+	player = false;
+	_player_stop();
+	streaming = false;
+	gui_frost_suspend(false);
+
+	wp_active = false;
+	_video_init();
+	if (!anim_task)
+		gui_wallpaper_layer_off();
+	bgm_boot_start();
+}
+
+bool gui_player_open(const char *path)
+{
+	if (player || !gui_vic_ready())
+		return false;
+
+	player = true;
+	player_paused = false;
+	player_seeking = false;
+	_player_stop();
+
+	bool mounted = sd_get_card_mounted();
+	bool open = !sd_mount() && _open_file(path);
+	if (!mounted)
+		sd_unmount();
+
+	wp_rgb[0] = (u32 *)WP_RGB_ADDR;
+	wp_rgb[1] = (u32 *)(WP_RGB_ADDR + WP_WIDTH * WP_HEIGHT * 4);
+	gui_vic_prepare();
+
+	if (open) {
+		// Black, for the bars around the picture.
+		memset(wp_rgb[0], 0, WP_WIDTH * WP_HEIGHT * 4 * 2);
+		__asm__ volatile("dsb sy" ::: "memory");
+		open = _video_frame(wp_rgb[0]);
+	}
+
+	if (!open) {
+		gui_player_close();
+		return false;
+	}
+
+	gui_frost_suspend(true);
+	wp_dsc.header.always_zero = 0;
+	wp_dsc.header.w  = WP_WIDTH;
+	wp_dsc.header.h  = WP_HEIGHT;
+	wp_dsc.header.cf = LV_IMG_CF_TRUE_COLOR;
+	wp_dsc.data_size = WP_WIDTH * WP_HEIGHT * 4;
+	wp_back = 0;
+	_present(wp_rgb[0]);
+
+	play = 0;
+	player_frames = video_frames();
+
+	u32 rate, length_ms;
+	if (!video_audio_open(fps, &rate, &length_ms))
+		bgm_video_start(rate, length_ms);
+
+	start_ms = get_tmr_ms();
+	anim_task = lv_task_create(_video_anim, 5, LV_TASK_PRIO_MID, NULL);
+
+	return true;
+}
+
+const void *gui_player_image(void)
+{
+	return &wp_dsc;
+}
+
+void gui_player_pause(bool pause)
+{
+	player_paused = pause;
+}
+
+bool gui_player_paused(void)
+{
+	return player_paused;
+}
+
+void gui_player_seek(u32 ms)
+{
+	if (!player || !anim_task || !player_frames)
+		return;
+
+	u32 frame = MIN((u64)ms * fps / 1000, player_frames - 1);
+	if (video_seek(frame))
+		return;
+
+	player_target = frame;
+	player_landed = false;
+	player_seeking = true;
+}
+
+u32 gui_player_position(void)
+{
+	u32 frame = player_seeking ? player_target : play;
+	if (player_frames)
+		frame %= player_frames;
+
+	return fps ? (u64)frame * 1000 / fps : 0;
+}
+
+u32 gui_player_length(void)
+{
+	return fps ? (u64)player_frames * 1000 / fps : 0;
 }
 
 void wallpaper_init()
