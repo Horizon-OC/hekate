@@ -239,7 +239,11 @@ int sdmmc_storage_gen_cmd(sdmmc_storage_t *storage, u32 arg, void *buf)
 
 	if (sdmmc_execute_cmd(storage->sdmmc, &cmdbuf, &reqbuf, NULL))
 	{
-		_sdmmc_storage_get_status(storage, &tmp, 0);
+		// The card may still be in the data state, so get it out of there
+		if (_sdmmc_storage_get_status(storage, &tmp, 0)){
+			sdmmc_stop_transmission(storage->sdmmc, &tmp);
+			_sdmmc_storage_get_status(storage, &tmp, 0);
+		}
 
 		return 1;
 	}

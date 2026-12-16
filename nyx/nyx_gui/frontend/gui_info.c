@@ -1683,6 +1683,10 @@ static lv_res_t _create_mbox_sd_vendor_info(lv_obj_t * btn)
 		sd_info.ssr_rsvd424_427,
 		sd_info.ssr_rsvd496_501);
 
+	// Most of these are expected to be rejected.
+	bool muted = gfx_con.mute;
+	gfx_con.mute = true;
+
 	if (!sdmmc_storage_gen_cmd(&sd_storage, 0x00000001, buf))
 	{
 		const u32 health_rpt_args[] = {
@@ -1708,7 +1712,13 @@ static lv_res_t _create_mbox_sd_vendor_info(lv_obj_t * btn)
 
 		for (u32 i = 0; i < ARRAY_SIZE(health_rpt_args); i++)
 		{
-			sdmmc_storage_gen_cmd(&sd_storage, health_rpt_args[i], buf);
+			memset(buf, 0, 512);
+			if (sdmmc_storage_gen_cmd(&sd_storage, health_rpt_args[i], buf))
+			{
+				s_printf(txt_buf2 + strlen(txt_buf2), "\n#FF8000 %08X:# Rejected", health_rpt_args[i]);
+				continue;
+			}
+
 			u8 test = 0;
 			for (u32 i = 0; i < 512; i++)
 				test |= buf[i];
@@ -1721,6 +1731,8 @@ static lv_res_t _create_mbox_sd_vendor_info(lv_obj_t * btn)
 	}
 	else
 		strcpy(txt_buf2 + strlen(txt_buf2), "#00DDFF Health Report Data#\n#FFDD00 Not supported!#");
+
+	gfx_con.mute = muted;
 
 	lv_mbox_set_text(mbox, "#C7EA46 SD Vendor/Reserved Data#");
 
