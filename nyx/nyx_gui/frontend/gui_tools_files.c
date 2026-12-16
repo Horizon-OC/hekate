@@ -20,6 +20,7 @@
 #include <bdk.h>
 
 #include "gui.h"
+#include "../config.h"
 #include "gui_tools_files.h"
 #include "gui_bgm.h"
 #include "gui_download.h"
@@ -1533,6 +1534,57 @@ static lv_res_t _fm_tw_bgm(lv_obj_t *btn)
 	return LV_RES_INV;
 }
 
+static bool _fm_is_video(const char *name)
+{
+	return _fm_ext_is(name, "mp4") || _fm_ext_is(name, "mkv") || _fm_ext_is(name, "webm") ||
+		   _fm_ext_is(name, "mov") || _fm_ext_is(name, "avi");
+}
+
+static lv_res_t _fm_wallpaper_reload_action(lv_obj_t *btns, const char *txt)
+{
+	if (!strcmp(txt, "Reload"))
+		reload_nyx(NULL, false);
+
+	return nyx_mbox_action(btns, txt);
+}
+
+static lv_res_t _fm_tw_wallpaper(lv_obj_t *btn)
+{
+	_fm_close_tools();
+
+	char path[FM_PATH_SIZE];
+	_fm_join(path, fm.cwd, fm.sel);
+
+	bool remove = !strcmp(n_cfg.wallpaper_path, path);
+	if (!remove)
+	{
+		if (strlen(path) >= sizeof(n_cfg.wallpaper_path))
+		{
+			_fm_msg("#FFDD00 Path is too long.#");
+			return LV_RES_INV;
+		}
+	}
+
+	strcpy(n_cfg.wallpaper_path, remove ? "" : path);
+	create_nyx_config_entry(false);
+
+	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
+	lv_obj_set_style(dark_bg, &mbox_darken);
+	lv_obj_set_size(dark_bg, LV_HOR_RES, LV_VER_RES);
+
+	static const char *mbox_btn_map[] = { "\222Reload", "\222Later", "" };
+	lv_obj_t *mbox = lv_mbox_create(dark_bg, NULL);
+	lv_mbox_set_recolor_text(mbox, true);
+	lv_mbox_set_text(mbox, remove ? "#C7EA46 Wallpaper removed.#\nReload Nyx to apply."
+	                              : "#C7EA46 Wallpaper set.#\nReload Nyx to apply.");
+	lv_mbox_add_btns(mbox, mbox_btn_map, _fm_wallpaper_reload_action);
+	lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
+	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_set_top(mbox, true);
+
+	return LV_RES_INV;
+}
+
 static lv_res_t _fm_tools_close(lv_obj_t *btn)
 {
 	fm_tools_win = NULL;
@@ -1596,6 +1648,12 @@ static void _fm_open_tools(void)
 		char path[FM_PATH_SIZE];
 		_fm_join(path, fm.cwd, fm.sel);
 		_fm_tool_btn(win, lbl, 9, bgm_is_current(path) ? "Stop BG Music" : "Set as BG Music", _fm_tw_bgm);
+	}
+	else if (fm.has_sel && !fm.sel_is_dir && _fm_is_video(fm.sel))
+	{
+		char path[FM_PATH_SIZE];
+		_fm_join(path, fm.cwd, fm.sel);
+		_fm_tool_btn(win, lbl, 9, strcmp(n_cfg.wallpaper_path, path) ? "Set as Wallpaper" : "Remove Wallpaper", _fm_tw_wallpaper);
 	}
 }
 

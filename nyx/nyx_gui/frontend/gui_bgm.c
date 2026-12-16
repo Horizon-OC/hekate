@@ -20,6 +20,7 @@
 
 #include "gui.h"
 #include "gui_bgm.h"
+#include "gui_wallpaper.h"
 #include "../config.h"
 #include "../video/video_player.h"
 #include <libs/fatfs/ff.h>
@@ -58,6 +59,144 @@ static u32 load_file_size = 0;
 static u32 load_frames = 0;
 static u32 load_cleared = 0;
 static u32 load_done = 0;
+
+/*
+ * A video's audio track that doesn't fit in the buffer is decoded as it plays:
+ * the buffer becomes a ring that the output loops over, filled ahead of it. It
+ * holds 48kHz, as anything else would be resampled once, when output starts.
+ */
+#define VS_RATE    48000
+#define VS_RING    (VS_RATE * 128) // Frames.
+#define VS_LEAD    (VS_RATE * 60)
+#define VS_PREFILL (VS_RATE / 2)
+#define VS_START_MS 400
+
+static lv_task_t *vs_task = NULL;
+static bool vs_filling = false; // Preparing to start at vs_from.
+static bool vs_playing = false;
+static u32 vs_from;     // Wallpaper time of the ring's first frame, in ms.
+static u32 vs_started;
+static u32 vs_length;   // One loop, in ms.
+static u64 vs_loop;     // and in frames.
+static u64 vs_loop_pos; // Of the next frame to write.
+static u64 vs_written;
+static u32 vs_step, vs_phase;
+static s16 vs_prev[2], vs_cur[2];
+static s16 vs_src[BGM_VIDEO_CHUNK * 2];
+static u32 vs_src_count, vs_src_pos;
+static bool vs_eof;
+
+static void _vs_seek(u64 frame)
+{
+	vs_loop_pos = frame;
+	vs_eof = video_audio_seek(frame * 1000 / VS_RATE) != 0;
+	vs_src_count = vs_src_pos = 0;
+	vs_phase = 2 << 16; // Two samples are needed to start.
+	vs_prev[0] = vs_prev[1] = vs_cur[0] = vs_cur[1] = 0;
+}
+
+static void _vs_decode(u32 frames)
+{
+	while (frames--)
+	{
+		if (vs_loop_pos >= vs_loop)
+			_vs_seek(0);
+
+		while (!vs_eof && vs_phase >= 0x10000)
+		{
+			if (vs_src_pos == vs_src_count)
+			{
+				vs_src_pos = 0;
+				vs_src_count = video_audio_read(vs_src, BGM_VIDEO_CHUNK);
+				if (!vs_src_count)
+				{
+					// Silence up to where the picture loops.
+					vs_eof = true;
+					break;
+				}
+			}
+
+			vs_prev[0] = vs_cur[0];
+			vs_prev[1] = vs_cur[1];
+			vs_cur[0] = vs_src[vs_src_pos * 2];
+			vs_cur[1] = vs_src[vs_src_pos * 2 + 1];
+			vs_src_pos++;
+			vs_phase -= 0x10000;
+		}
+
+		s16 *out = bgm_buf + (u32)(vs_written % VS_RING) * 2;
+		for (u32 c = 0; c < 2; c++)
+			out[c] = vs_eof ? 0 : vs_prev[c] + (((s32)vs_cur[c] - vs_prev[c]) * (s32)(vs_phase >> 2) >> 14);
+
+		if (!vs_eof)
+			vs_phase += vs_step;
+		vs_written++;
+		vs_loop_pos++;
+	}
+}
+
+static u64 _vs_played()
+{
+	return vs_playing ? (u64)(get_tmr_ms() - vs_started) * VS_RATE / 1000 : 0;
+}
+
+static void _vs_step_task(void *unused)
+{
+	if ((!vs_filling && !vs_playing) || !gui_wallpaper_readable())
+		return;
+
+	if (vs_written >= _vs_played() + (vs_playing ? VS_LEAD : VS_PREFILL))
+		return;
+
+	_vs_decode(BGM_VIDEO_CHUNK);
+	bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+}
+
+static void _vs_halt()
+{
+	if (vs_playing)
+	{
+		audio_bgm_stop();
+		audio_set_digital_volume(100);
+	}
+
+	vs_playing = false;
+	vs_filling = false;
+}
+
+static void _vs_sync(u32 ms)
+{
+	if (vs_playing)
+	{
+		u32 at = vs_from + (get_tmr_ms() - vs_started);
+		u32 off = at > ms ? at - ms : ms - at;
+		if (off < BGM_DRIFT_MS && _vs_played() < vs_written)
+			return;
+
+		_vs_halt();
+	}
+
+	if (!gui_wallpaper_readable())
+		return;
+
+	// Start a little ahead, so there is time to seek and decode.
+	if (!vs_filling || ms > vs_from + BGM_DRIFT_MS)
+	{
+		vs_from = ms + VS_START_MS;
+		vs_written = 0;
+		_vs_seek((u64)(vs_from % vs_length) * VS_RATE / 1000);
+		vs_filling = true;
+		return;
+	}
+
+	if (ms < vs_from || vs_written < VS_PREFILL)
+		return;
+
+	audio_set_digital_volume(n_cfg.bgm_volume);
+	vs_filling = false;
+	vs_playing = audio_bgm_start(bgm_buf, VS_RING * 4, VS_RATE);
+	vs_started = get_tmr_ms();
+}
 
 const char *wav_parse(FIL *fp, wav_info_t *info)
 {
@@ -147,6 +286,8 @@ static bool _bgm_read(FIL *fp, const wav_info_t *wav, s16 *out, u32 frames)
 
 static void _bgm_halt()
 {
+	_vs_halt();
+
 	if (bgm_playing)
 	{
 		u32 played = (u64)(get_tmr_ms() - bgm_started) * bgm_rate / 1000 * 4 % bgm_bytes;
@@ -282,6 +423,9 @@ static void _bgm_video_step(void *params)
 		return;
 	}
 
+	if (!gui_wallpaper_readable())
+		return;
+
 	u32 frames = MIN(load_frames - load_done, BGM_VIDEO_CHUNK);
 	u32 got = video_audio_read(bgm_buf + load_done * 2, frames);
 	load_done += got;
@@ -302,7 +446,7 @@ static void _bgm_video_step(void *params)
 bool bgm_video_start(u32 rate, u32 length_ms)
 {
 	u64 frames = (u64)length_ms * rate / 1000;
-	if (!frames || frames > BGM_BUF_SZ / 4)
+	if (!frames)
 	{
 		video_audio_close();
 		return false;
@@ -316,6 +460,16 @@ bool bgm_video_start(u32 rate, u32 length_ms)
 	bgm_bytes = 0;
 	bgm_pos = 0;
 	bgm_rate = rate;
+	if (frames > BGM_BUF_SZ / 4)
+	{
+		vs_length = length_ms;
+		vs_loop = (u64)length_ms * VS_RATE / 1000;
+		vs_step = ((u64)rate << 16) / VS_RATE;
+		vs_task = lv_task_create(_vs_step_task, BGM_LOAD_PERIOD, LV_TASK_PRIO_LOW, NULL);
+
+		return true;
+	}
+
 	load_wav.sample_rate = rate;
 	load_frames = frames;
 	load_done = 0;
@@ -333,12 +487,21 @@ void bgm_video_sync(bool playing, u32 ms)
 	bgm_video_run = playing;
 	if (!playing)
 	{
-		if (bgm_playing)
+		if (bgm_playing || vs_playing || vs_filling)
 			_bgm_halt();
 		return;
 	}
 
-	if (!bgm_bytes || bgm_paused || bgm_held)
+	if (bgm_paused || bgm_held)
+		return;
+
+	if (vs_task)
+	{
+		_vs_sync(ms);
+		return;
+	}
+
+	if (!bgm_bytes)
 		return;
 
 	u32 want = (u64)ms * bgm_rate / 1000 * 4 % bgm_bytes;
@@ -364,6 +527,12 @@ void bgm_video_stop()
 
 	_bgm_load_stop();
 	_bgm_halt();
+	if (vs_task)
+	{
+		lv_task_del(vs_task);
+		vs_task = NULL;
+		video_audio_close();
+	}
 	bgm_video = false;
 	bgm_bytes = 0;
 	bgm_pos = 0;
@@ -505,7 +674,7 @@ static void _bgm_update_vol_label()
 static lv_res_t _bgm_slider_action(lv_obj_t *slider)
 {
 	n_cfg.bgm_volume = lv_slider_get_value(slider);
-	if (bgm_bytes)
+	if (bgm_bytes || vs_playing)
 		audio_set_digital_volume(n_cfg.bgm_volume);
 	_bgm_update_vol_label();
 

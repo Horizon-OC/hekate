@@ -54,6 +54,8 @@ static void (*monitor_cb)(uint32_t, uint32_t); /*Monitor the rendering time*/
 static void (*round_cb)(lv_area_t *);          /*If set then called to modify invalidated areas for special display controllers*/
 static uint32_t px_num;
 
+lv_obj_t * lv_refr_drawing = NULL; /*The object whose design function is running*/
+
 /**********************
  *      MACROS
  **********************/
@@ -577,6 +579,7 @@ static void lv_refr_obj(lv_obj_t * obj, const lv_area_t * mask_ori_p)
     if(union_ok != false) {
 
         /* Redraw the object */
+        lv_refr_drawing = obj;
         obj->design_func(obj, &obj_ext_mask, LV_DESIGN_DRAW_MAIN);
         //usleep(5 * 1000);  /*DEBUG: Wait after every object draw to see the order of drawing*/
 
@@ -608,7 +611,9 @@ static void lv_refr_obj(lv_obj_t * obj, const lv_area_t * mask_ori_p)
         }
 
         /* If all the children are redrawn make 'post draw' design */
+        lv_refr_drawing = obj;
         obj->design_func(obj, &obj_ext_mask, LV_DESIGN_DRAW_POST);
+        lv_refr_drawing = NULL;
 
     }
 }

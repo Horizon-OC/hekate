@@ -410,40 +410,21 @@ static void _fill_hole(const lv_area_t *coords, const lv_area_t *mask, uint16_t 
 	}
 }
 
-// Blurred content under the popup. Where it is see-through, VIC's blur shows.
-static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16_t radius)
+static ct_slot_t *_slot_find(const lv_area_t *coords)
 {
-	lv_area_t area;
-	lv_vdb_t *vdb;
-
-	if (!_clip(coords, mask, &area, &vdb))
-		return;
-
-	// A redraw of the whole popup takes a new copy. Partial ones reuse it.
-	ct_slot_t *slot = NULL;
 	for (u32 i = 0; i < CT_SLOTS; i++)
 		if (ct[i].valid && !memcmp(&ct[i].key, coords, sizeof(lv_area_t)))
-			slot = &ct[i];
+			return &ct[i];
 
-	if (!_content_capture(coords, vdb, slot ? slot : &ct[ct_next]))
-	{
-		if (!slot)
-		{
-			if (!ct_redo_due)
-			{
-				ct_redo = *coords;
-				ct_redo_due = true;
-				lv_task_once(lv_task_create(_redo, 0, LV_TASK_PRIO_HIGH, NULL));
-			}
-			_fill_hole(coords, mask, radius);
-			return;
-		}
-	}
-	else if (!slot)
-	{
-		slot = &ct[ct_next];
-		ct_next = (ct_next + 1) % CT_SLOTS;
-	}
+	return NULL;
+}
+
+static void _draw_slot(const ct_slot_t *slot, const lv_area_t *coords, const lv_area_t *clip,
+	uint16_t radius, lv_vdb_t *vdb)
+{
+	lv_area_t area;
+	if (!lv_area_intersect(&area, clip, &slot->area))
+		return;
 
 	lv_coord_t vw = lv_area_get_width(&vdb->area);
 	u32 sw = slot->w, sh = slot->h;
@@ -468,15 +449,83 @@ static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16
 	}
 }
 
+// Blurred content under the popup. Where it is see-through, VIC's blur shows.
+static void _fill_content(const lv_area_t *coords, const lv_area_t *mask, uint16_t radius)
+{
+	lv_area_t area;
+	lv_vdb_t *vdb;
+
+	if (!_clip(coords, mask, &area, &vdb))
+		return;
+
+	// A redraw of the whole popup takes a new copy. Partial ones reuse it.
+	ct_slot_t *slot = _slot_find(coords);
+
+	if (!_content_capture(coords, vdb, slot ? slot : &ct[ct_next]))
+	{
+		if (!slot)
+		{
+			if (!ct_redo_due)
+			{
+				ct_redo = *coords;
+				ct_redo_due = true;
+				lv_task_once(lv_task_create(_redo, 0, LV_TASK_PRIO_HIGH, NULL));
+			}
+			_fill_hole(coords, mask, radius);
+			return;
+		}
+	}
+	else if (!slot)
+	{
+		slot = &ct[ct_next];
+		ct_next = (ct_next + 1) % CT_SLOTS;
+	}
+
+	_draw_slot(slot, coords, &area, radius, vdb);
+}
+
+static lv_obj_t *_popup(void)
+{
+	extern lv_obj_t *lv_refr_drawing;
+
+	if (!lv_refr_drawing)
+		return NULL;
+
+	for (lv_obj_t *obj = lv_obj_get_parent(lv_refr_drawing); obj; obj = lv_obj_get_parent(obj))
+	{
+		lv_style_t *style = lv_obj_get_style(obj);
+		if (style && style->frost == 2)
+			return obj;
+	}
+
+	return NULL;
+}
+
 static void _fill(const lv_area_t *coords, const lv_area_t *mask, uint16_t radius, uint8_t mode)
 {
 	if (!_see_through())
 		return;
 
 	if (mode == 2)
+	{
 		_fill_content(coords, mask, radius);
-	else
+		return;
+	}
+
+	lv_obj_t *popup = _popup();
+	if (!popup)
+	{
 		_fill_hole(coords, mask, radius);
+		return;
+	}
+
+	// In a popup, the glass shows what is behind the popup, without its tint.
+	lv_area_t pc, area;
+	lv_vdb_t *vdb;
+	lv_obj_get_coords(popup, &pc);
+	ct_slot_t *slot = _slot_find(&pc);
+	if (slot && _clip(coords, mask, &area, &vdb))
+		_draw_slot(slot, coords, &area, radius, vdb);
 }
 
 // Every entry the same, so it doesn't matter which one VIC picks.
@@ -540,15 +589,27 @@ static bool _vic_calibrate(void)
 	return true;
 }
 
-// How each strength is built: passes at 640x360, then passes at 320x180. A
-// pass at the smaller size is as wide as four at the larger one. Strengths 1
-// and 2 stay at 640x360, the others end at 320x180.
-static const u8 fs_levels[11][2] = {
-	{ 0, 0 }, { 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 0 }, { 0, 1 },
-	{ 1, 1 }, { 2, 1 }, { 0, 2 }, { 1, 2 }, { 2, 2 }
+// How each strength is built. 1 and 2 are passes at full resolution, 3 to 6 at
+// half, and 7 to 10 end at a quarter, with some passes at half first. A pass at
+// half the size is as wide as four at the larger one.
+static const struct { u8 full, half, quarter; } fs_levels[11] = {
+	{ 0, 0, 0 },
+	{ 2, 0, 0 }, { 4, 0, 0 },
+	{ 0, 2, 0 }, { 0, 3, 0 }, { 0, 4, 0 }, { 0, 5, 0 },
+	{ 0, 2, 1 }, { 0, 0, 2 }, { 0, 1, 2 }, { 0, 2, 2 }
 };
 
-static const u32 fs_buf[2] = { WP_SMALL_ADDR, WP_BLUR_ADDR };
+static const u32 fs_buf[2]      = { WP_SMALL_ADDR, WP_BLUR_ADDR };
+static const u32 fs_full_buf[2] = { WP_BLUR_FULL_ADDR, WP_BLUR_FULL2_ADDR };
+
+static int _vic_pass(u32 src, u32 dst, u32 w, u32 h, u32 *gain)
+{
+	// Keep the total brightness gain close to 1.
+	u32 up = *gain < 4096;
+	*gain = *gain * ((fs_unity / 10 + up) * 10) / fs_unity;
+
+	return vic_resize(src, w, h, dst, w, h, up ? FS_TABLE_HI : FS_TABLE_LO);
+}
 
 // Runs 'passes' 10 tap passes on buffer 'cur' and returns where the result is.
 static int _vic_passes(u32 *cur, u32 w, u32 h, u32 passes, u32 *gain)
@@ -557,11 +618,7 @@ static int _vic_passes(u32 *cur, u32 w, u32 h, u32 passes, u32 *gain)
 
 	for (u32 i = 0; i < passes && !res; i++)
 	{
-		// Keep the total brightness gain close to 1.
-		u32 up = *gain < 4096;
-		*gain = *gain * ((fs_unity / 10 + up) * 10) / fs_unity;
-
-		res = vic_resize(fs_buf[*cur], w, h, fs_buf[*cur ^ 1], w, h, up ? FS_TABLE_HI : FS_TABLE_LO);
+		res = _vic_pass(fs_buf[*cur], fs_buf[*cur ^ 1], w, h, gain);
 		*cur ^= 1;
 	}
 
@@ -572,6 +629,8 @@ static int _vic_passes(u32 *cur, u32 w, u32 h, u32 passes, u32 *gain)
 #define FS_RECTS 32
 
 static lv_area_t fs_rects[FS_RECTS];
+static lv_area_t fs_coords[FS_RECTS]; // Unclipped, for the corners.
+static u16 fs_radius[FS_RECTS];
 static u32 fs_rect_count;
 static bool fs_covered; // One of them is the whole screen.
 
@@ -603,7 +662,12 @@ static void _collect(lv_obj_t *parent, const lv_area_t *clip)
 					 area.x2 <= fs_rects[i].x2 && area.y2 <= fs_rects[i].y2;
 
 		if (!inside && fs_rect_count < FS_RECTS)
+		{
+			lv_coord_t max_r = MIN(lv_area_get_width(&coords), lv_area_get_height(&coords)) / 2;
+			fs_radius[fs_rect_count] = MIN(style->body.radius, max_r);
+			fs_coords[fs_rect_count] = coords;
 			fs_rects[fs_rect_count++] = area;
+		}
 
 		if (area.x1 <= 0 && area.y1 <= 0 && area.x2 >= 1279 && area.y2 >= 719)
 			fs_covered = true;
@@ -620,6 +684,50 @@ static void _collect_rects(void)
 	_collect(lv_layer_top(), &screen);
 }
 
+// VIC pastes rectangles. Puts the frame back where the corners are cut off.
+static void _round_corners(u32 frame)
+{
+	for (u32 i = 0; i < fs_rect_count; i++)
+	{
+		const lv_area_t *a = &fs_rects[i], *c = &fs_coords[i];
+		lv_coord_t r = fs_radius[i];
+
+		for (lv_coord_t y = a->y1; y <= a->y2; y++)
+		{
+			if (MIN(y - c->y1, c->y2 - y) >= r)
+				continue;
+
+			lv_coord_t xs, xe;
+			_span(c, r, y, a, &xs, &xe);
+
+			for (lv_coord_t x = a->x1; x <= a->x2; x++)
+			{
+				if (x >= xs && x <= xe)
+				{
+					x = xe;
+					continue;
+				}
+
+				bool covered = false;
+				for (u32 k = 0; k < fs_rect_count && !covered; k++)
+				{
+					if (k == i || y < fs_rects[k].y1 || y > fs_rects[k].y2)
+						continue;
+
+					lv_coord_t os, oe;
+					_span(&fs_coords[k], fs_radius[k], y, &fs_rects[k], &os, &oe);
+					covered = x >= os && x <= oe;
+				}
+
+				if (!covered)
+					((u32 *)WP_BACKDROP_ADDR)[y * 1280 + x] = ((const u32 *)frame)[y * 1280 + x];
+			}
+		}
+	}
+
+	__asm__ volatile("dsb sy" ::: "memory");
+}
+
 /* Shrinks and blurs a frame with VIC. Unless the whole screen is frosted, it
  * then pastes the blur into a copy of the frame where the frosted areas are.
  * Returns the layer to show and its size, or 0. */
@@ -628,34 +736,41 @@ static u32 _vic_render(u32 frame, u32 *out_w, u32 *out_h)
 	if (vic_resize_begin())
 		return 0;
 
-	u32 passes = fs_levels[fs_strength][0], low_passes = fs_levels[fs_strength][1];
-	u32 cur = 0, w = FS_W, h = FS_H, gain = 4096;
+	u32 full = fs_levels[fs_strength].full, low_passes = fs_levels[fs_strength].quarter;
+	u32 cur = 0, w = FS_W, h = FS_H, gain = 4096, out;
+	int res = 0;
 
-	int res = vic_resize(frame, 1280, 720, fs_buf[0], w, h, 0);
-	if (!res)
-		res = _vic_passes(&cur, w, h, passes, &gain);
-
-	// The lowest strength has no passes, only a trip through the small size.
-	if (!res && (fs_strength == 1 || fs_strength >= 3))
+	if (full)
 	{
-		res = vic_resize(fs_buf[cur], w, h, fs_buf[cur ^ 1], w / 2, h / 2, 0);
-		cur ^= 1;
-		w /= 2;
-		h /= 2;
-
-		if (!res)
-			res = _vic_passes(&cur, w, h, low_passes, &gain);
-
-		if (!res && fs_strength == 1)
+		// The first pass reads the frame itself.
+		w = 1280;
+		h = 720;
+		out = frame;
+		for (u32 i = 0; i < full && !res; i++)
 		{
-			res = vic_resize(fs_buf[cur], w, h, fs_buf[cur ^ 1], FS_W, FS_H, 0);
-			cur ^= 1;
-			w = FS_W;
-			h = FS_H;
+			res = _vic_pass(out, fs_full_buf[i & 1], w, h, &gain);
+			out = fs_full_buf[i & 1];
 		}
 	}
+	else
+	{
+		res = vic_resize(frame, 1280, 720, fs_buf[0], w, h, 0);
+		if (!res)
+			res = _vic_passes(&cur, w, h, fs_levels[fs_strength].half, &gain);
 
-	u32 out = fs_buf[cur];
+		if (!res && low_passes)
+		{
+			res = vic_resize(fs_buf[cur], w, h, fs_buf[cur ^ 1], w / 2, h / 2, 0);
+			cur ^= 1;
+			w /= 2;
+			h /= 2;
+
+			if (!res)
+				res = _vic_passes(&cur, w, h, low_passes, &gain);
+		}
+
+		out = fs_buf[cur];
+	}
 
 	if (!res && !fs_covered)
 	{
@@ -667,6 +782,9 @@ static u32 _vic_render(u32 frame, u32 *out_w, u32 *out_h)
 			res = vic_blit(out, w, h, WP_BACKDROP_ADDR, 1280, 720,
 				a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a));
 		}
+
+		if (!res)
+			_round_corners(frame);
 
 		out = WP_BACKDROP_ADDR;
 		w = 1280;
@@ -699,7 +817,7 @@ u32 gui_frost_backdrop(u32 frame, u32 *width, u32 *height)
 	u32 key = fs_covered ? 1 : fs_rect_count << 1;
 	if (!fs_covered)
 		for (u32 i = 0; i < fs_rect_count; i++)
-			key = key * 31 + ((fs_rects[i].x1 << 16) ^ fs_rects[i].y1) * 7 + ((fs_rects[i].x2 << 16) ^ fs_rects[i].y2);
+			key = key * 31 + ((fs_rects[i].x1 << 16) ^ fs_rects[i].y1) * 7 + ((fs_rects[i].x2 << 16) ^ fs_rects[i].y2) + fs_radius[i];
 
 	if (frame != fs_done_frame || key != fs_done_key)
 	{

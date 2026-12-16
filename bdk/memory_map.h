@@ -81,6 +81,10 @@
 // Wallpaper with blurred parts, composited under the UI. 0x384000.
 #define WP_BACKDROP_ADDR 0xF8400000
 
+// Full resolution VIC blur passes, 0x384000 each.
+#define WP_BLUR_FULL_ADDR  0xF8800000
+#define WP_BLUR_FULL2_ADDR 0xF8C00000
+
 #define TV_FB_ADDRESS    0xF9000000 // Up to 0xF9C00000.
 #define  TV_FB_STRIDE      0x400000
 #define  TV_FB_COUNT              3

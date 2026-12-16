@@ -29,7 +29,13 @@ typedef struct _video_frame_t
 	uint32_t surface_height;
 } video_frame_t;
 
+// Returns the bytes read, or -1.
+typedef int (*video_read_t)(void *buf, uint64_t offset, uint32_t len);
+
 int video_open(const uint8_t *data, uint32_t size, uint32_t *fps);
+
+// Same, for a file that isn't in memory.
+int video_open_stream(video_read_t read, uint64_t size, uint32_t *fps);
 
 int video_next(video_frame_t *out);
 
@@ -41,6 +47,9 @@ int video_audio_open(uint32_t fps, uint32_t *rate, uint32_t *length_ms);
 
 // Returns the frames written, 0 at the end.
 uint32_t video_audio_read(int16_t *out, uint32_t max);
+
+// The next read starts at this point of the track.
+int video_audio_seek(uint64_t ms);
 
 void video_audio_close(void);
 

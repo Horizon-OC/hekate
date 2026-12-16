@@ -1613,7 +1613,7 @@ void nyx_create_onoff_button(lv_theme_t *th, lv_obj_t *parent, lv_obj_t *btn, co
 	btn_onoff_rel_hos_style.body.shadow.width = 0;
 	btn_onoff_rel_hos_style.body.border.width = 0;
 	btn_onoff_rel_hos_style.body.padding.hor = 0;
-	btn_onoff_rel_hos_style.body.radius = 0;
+	btn_onoff_rel_hos_style.body.radius = 6;
 	btn_onoff_rel_hos_style.body.empty = 1;
 
 	lv_style_copy(&btn_onoff_pr_hos_style, &btn_onoff_rel_hos_style);
@@ -1662,7 +1662,7 @@ static void _create_text_button(lv_theme_t *th, lv_obj_t *parent, lv_obj_t *btn,
 	lv_style_copy(&btn_onoff_rel_hos_style, th->btn.rel);
 	btn_onoff_rel_hos_style.body.shadow.width = 0;
 	btn_onoff_rel_hos_style.body.border.width = 0;
-	btn_onoff_rel_hos_style.body.radius = 0;
+	btn_onoff_rel_hos_style.body.radius = 6;
 	btn_onoff_rel_hos_style.body.padding.hor = LV_DPI / 4;
 	btn_onoff_rel_hos_style.body.empty = 1;
 

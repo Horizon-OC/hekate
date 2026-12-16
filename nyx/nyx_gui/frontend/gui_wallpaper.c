@@ -19,6 +19,7 @@
 #include <bdk.h>
 
 #include "gui.h"
+#include "../config.h"
 #include "gui_wallpaper.h"
 #include "gui_frost.h"
 #include "gui_bgm.h"
@@ -28,7 +29,6 @@
 /*
  * The wallpaper is a video decoded on NVDEC through FFmpeg, held in memory.
  */
-#define WP_PATH      "bootloader/res/wallpaper.mp4"
 #define WP_WIDTH     1280
 #define WP_HEIGHT    720
 
@@ -273,7 +273,9 @@ static bool _video_frame(u32 *rgb)
 
 static void _video_anim(void *params)
 {
-	if (held) {
+	if (held || !gui_wallpaper_readable()) {
+		if (!held)
+			start_ms = get_tmr_ms() - (u64)play * 1000 / fps;
 		bgm_video_sync(false, 0);
 		return;
 	}
@@ -317,40 +319,121 @@ static void _video_anim(void *params)
 		lv_obj_invalidate(lv_scr_act());
 }
 
-// The whole file, at WP_FILE_ADDR. Returns its size, 0 if it cannot be used.
-static u32 _read_whole(const char *path)
+/*
+ * A file that fits is held whole at WP_FILE_ADDR. A larger one is read as it
+ * plays, and that memory caches chunks of it for the picture and the audio.
+ */
+#define WP_CHUNK_SZ SZ_1M
+#define WP_CHUNKS   16
+
+static bool streaming;
+static u32 sd_blocks;
+static struct {
+	u64 offset;
+	u32 length; // 0 if unused.
+	u32 used;
+} chunks[WP_CHUNKS];
+static u32 chunk_clock;
+
+void gui_wallpaper_sd_block(bool block)
 {
-	u32 size = 0;
+	sd_blocks += block ? 1 : -1;
+}
+
+bool gui_wallpaper_readable()
+{
+	return !streaming || (!sd_blocks && sd_get_card_initialized());
+}
+
+static int _chunk_load(u64 offset)
+{
+	u32 slot = 0;
+	for (u32 i = 1; i < WP_CHUNKS; i++)
+		if (chunks[i].used < chunks[slot].used)
+			slot = i;
+
+	if (!gui_wallpaper_readable())
+		return -1;
+
+	bool mounted = sd_get_card_mounted();
+	if (sd_mount())
+		return -1;
+
 	UINT done = 0;
+	chunks[slot].length = 0;
+	if (f_open(&wp_fp, n_cfg.wallpaper_path, FA_READ) == FR_OK) {
+		if (f_lseek(&wp_fp, offset) == FR_OK &&
+			f_read(&wp_fp, (u8 *)WP_FILE_ADDR + slot * WP_CHUNK_SZ, WP_CHUNK_SZ, &done) == FR_OK) {
+			chunks[slot].offset = offset;
+			chunks[slot].length = done;
+		}
+		f_close(&wp_fp);
+	}
 
+	if (!mounted)
+		sd_unmount();
+
+	return chunks[slot].length ? (int)slot : -1;
+}
+
+static int _stream_read(void *buf, uint64_t offset, uint32_t len)
+{
+	u64 base = offset & ~(u64)(WP_CHUNK_SZ - 1);
+	u32 skip = offset - base;
+
+	int slot = -1;
+	for (u32 i = 0; i < WP_CHUNKS && slot < 0; i++)
+		if (chunks[i].length && chunks[i].offset == base)
+			slot = i;
+
+	if (slot < 0)
+		slot = _chunk_load(base);
+	if (slot < 0 || skip >= chunks[slot].length)
+		return -1;
+
+	chunks[slot].used = ++chunk_clock;
+
+	// Short reads are fine, FFmpeg asks again for the rest.
+	len = MIN(len, chunks[slot].length - skip);
+	memcpy(buf, (u8 *)WP_FILE_ADDR + slot * WP_CHUNK_SZ + skip, len);
+
+	return len;
+}
+
+static bool _open_file(const char *path)
+{
 	if (f_open(&wp_fp, path, FA_READ) != FR_OK)
-		return 0;
+		return false;
 
-	u32 length = f_size(&wp_fp);
-	if (length > 32 && length <= WP_FILE_SZ &&
-		f_read(&wp_fp, (u8 *)WP_FILE_ADDR, length, &done) == FR_OK && done == length)
-		size = length;
+	u64 length = f_size(&wp_fp);
+	bool whole = length <= WP_FILE_SZ;
+	bool ok = length > 32;
+
+	UINT done = 0;
+	if (ok && whole)
+		ok = f_read(&wp_fp, (u8 *)WP_FILE_ADDR, length, &done) == FR_OK && done == length;
 	f_close(&wp_fp);
 
-	return size;
+	if (!ok)
+		return false;
+
+	if (whole)
+		return !video_open((u8 *)WP_FILE_ADDR, length, &fps);
+
+	streaming = true;
+	return !video_open_stream(_stream_read, length, &fps);
 }
 
 static void _video_init()
 {
-	static const char *paths[] = {
-		WP_PATH, "bootloader/res/wallpaper.mkv", "bootloader/res/wallpaper.webm",
-		"bootloader/res/wallpaper.mov", "bootloader/res/wallpaper.avi",
-	};
+	if (!n_cfg.wallpaper_path[0])
+		return;
 
 	bool mounted = sd_get_card_mounted();
 	if (sd_mount())
 		return;
 
-	u32 size = 0;
-	for (u32 i = 0; !size && i < ARRAY_SIZE(paths); i++)
-		size = _read_whole(paths[i]);
-
-	bool open = size && !video_open((u8 *)WP_FILE_ADDR, size, &fps);
+	bool open = _open_file(n_cfg.wallpaper_path);
 
 	if (!mounted)
 		sd_unmount();

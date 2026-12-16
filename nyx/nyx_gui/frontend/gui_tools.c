@@ -20,6 +20,7 @@
 #include <bdk.h>
 
 #include "gui.h"
+#include "gui_wallpaper.h"
 #include "../wifi/wifi.h"
 #include "gui_tools.h"
 #include "gui_tools_partition_manager.h"
@@ -315,7 +316,9 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 	// Dim backlight after restoring the console display.
 	display_backlight_brightness(20, 1000);
 
+	gui_wallpaper_sd_block(true);
 	usb_device_gadget_ums(usbs);
+	gui_wallpaper_sd_block(false);
 	gui_tv_resume_detection();
 
 	// Restore backlight.

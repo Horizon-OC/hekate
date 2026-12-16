@@ -62,6 +62,7 @@ void set_nyx_default_configuration()
 	n_cfg.cpu_clock      = 1020;
 	n_cfg.bgm_volume     = 50;
 	n_cfg.bgm_path[0]    = 0;
+	n_cfg.wallpaper_path[0] = 0;
 }
 
 int create_config_entry()
@@ -274,6 +275,12 @@ int create_nyx_config_entry(bool force_unmount)
 	{
 		f_puts("\nbgm=", &fp);
 		f_puts(n_cfg.bgm_path, &fp);
+	}
+
+	if (n_cfg.wallpaper_path[0])
+	{
+		f_puts("\nwallpaper=", &fp);
+		f_puts(n_cfg.wallpaper_path, &fp);
 	}
 
 	f_puts("\n", &fp);

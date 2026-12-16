@@ -31,7 +31,8 @@ void gfx_printf(const char *fmt, ...);
 static struct
 {
 	const uint8_t *data;
-	uint32_t size, pos;
+	video_read_t read; // Used instead of data.
+	uint64_t size, pos;
 
 	AVFormatContext *fmt;
 	AVIOContext *io;
@@ -52,17 +53,30 @@ static int _check(const char *what, int err)
 	return err;
 }
 
-static int _read(void *opaque, uint8_t *buf, int size)
+static int _read_at(uint64_t *pos, uint8_t *buf, int size)
 {
-	uint32_t left = v.size - v.pos;
+	uint64_t left = v.size - *pos;
 	if (!left)
 		return AVERROR_EOF;
-	if ((uint32_t)size > left)
+	if ((uint64_t)size > left)
 		size = left;
 
-	memcpy(buf, v.data + v.pos, size);
-	v.pos += size;
+	if (v.read)
+	{
+		size = v.read(buf, *pos, size);
+		if (size <= 0)
+			return AVERROR(EIO);
+	}
+	else
+		memcpy(buf, v.data + *pos, size);
+
+	*pos += size;
 	return size;
+}
+
+static int _read(void *opaque, uint8_t *buf, int size)
+{
+	return _read_at(&v.pos, buf, size);
 }
 
 static int64_t _seek(void *opaque, int64_t offset, int whence)
@@ -76,7 +90,7 @@ static int64_t _seek(void *opaque, int64_t offset, int whence)
 	else if (whence == SEEK_END)
 		offset += v.size;
 
-	if (offset < 0 || offset > v.size)
+	if (offset < 0 || (uint64_t)offset > v.size)
 		return AVERROR(EINVAL);
 	v.pos = offset;
 	return offset;
@@ -150,11 +164,12 @@ void video_close(void)
 	memset(&v, 0, sizeof(v));
 }
 
-int video_open(const uint8_t *data, uint32_t size, uint32_t *fps)
+static int _open(const uint8_t *data, video_read_t read, uint64_t size, uint32_t *fps)
 {
 	nyxff_reset();
 	memset(&v, 0, sizeof(v));
 	v.data = data;
+	v.read = read;
 	v.size = size;
 	av_log_set_callback(_log);
 
@@ -190,9 +205,19 @@ int video_open(const uint8_t *data, uint32_t size, uint32_t *fps)
 	return 0;
 
 fail:
-	gfx_printf("video: cannot open: %s %d (%d bytes)\n", step, step_err, v.size);
+	gfx_printf("video: cannot open: %s %d (%d KiB)\n", step, step_err, (int)(v.size >> 10));
 	video_close();
 	return -1;
+}
+
+int video_open(const uint8_t *data, uint32_t size, uint32_t *fps)
+{
+	return _open(data, NULL, size, fps);
+}
+
+int video_open_stream(video_read_t read, uint64_t size, uint32_t *fps)
+{
+	return _open(NULL, read, size, fps);
 }
 
 int video_next(video_frame_t *out)
@@ -259,7 +284,7 @@ int video_next(video_frame_t *out)
  */
 static struct
 {
-	uint32_t pos;
+	uint64_t pos;
 
 	AVFormatContext *fmt;
 	AVIOContext *io;
@@ -270,19 +295,13 @@ static struct
 	int draining;
 	int done;
 	int used; // Samples of the frame already handed out.
+	int seeking;
+	int64_t target;
 } a;
 
 static int _audio_read(void *opaque, uint8_t *buf, int size)
 {
-	uint32_t left = v.size - a.pos;
-	if (!left)
-		return AVERROR_EOF;
-	if ((uint32_t)size > left)
-		size = left;
-
-	memcpy(buf, v.data + a.pos, size);
-	a.pos += size;
-	return size;
+	return _read_at(&a.pos, buf, size);
 }
 
 static int64_t _audio_seek(void *opaque, int64_t offset, int whence)
@@ -296,7 +315,7 @@ static int64_t _audio_seek(void *opaque, int64_t offset, int whence)
 	else if (whence == SEEK_END)
 		offset += v.size;
 
-	if (offset < 0 || offset > v.size)
+	if (offset < 0 || (uint64_t)offset > v.size)
 		return AVERROR(EINVAL);
 	a.pos = offset;
 	return offset;
@@ -393,6 +412,49 @@ fail:
 	return -1;
 }
 
+int video_audio_seek(uint64_t ms)
+{
+	if (!a.codec)
+		return -1;
+
+	const AVStream *stream = a.fmt->streams[a.stream];
+	int64_t ts = av_rescale_q(ms, (AVRational){ 1, 1000 }, stream->time_base);
+	if (stream->start_time != AV_NOPTS_VALUE)
+		ts += stream->start_time;
+
+	if (av_seek_frame(a.fmt, a.stream, ts, AVSEEK_FLAG_BACKWARD) < 0)
+		return -1;
+
+	avcodec_flush_buffers(a.codec);
+	av_frame_unref(a.frame);
+	a.used = 0;
+	a.done = 0;
+	a.draining = 0;
+	a.seeking = 1;
+	a.target = ts;
+
+	return 0;
+}
+
+// A seek lands before its target, what comes before that is dropped.
+static void _audio_skip(void)
+{
+	int64_t pts = a.frame->best_effort_timestamp;
+	int64_t skip = 0;
+	if (pts != AV_NOPTS_VALUE)
+		skip = av_rescale_q(a.target - pts, a.fmt->streams[a.stream]->time_base,
+			(AVRational){ 1, a.codec->sample_rate });
+
+	if (skip >= a.frame->nb_samples)
+	{
+		a.used = a.frame->nb_samples;
+		return;
+	}
+
+	a.used = skip > 0 ? skip : 0;
+	a.seeking = 0;
+}
+
 static int16_t _sample(const AVFrame *f, int ch, int i)
 {
 	int planar = av_sample_fmt_is_planar(f->format);
@@ -448,7 +510,11 @@ uint32_t video_audio_read(int16_t *out, uint32_t max)
 
 		int err = avcodec_receive_frame(a.codec, a.frame);
 		if (!err)
+		{
+			if (a.seeking)
+				_audio_skip();
 			continue;
+		}
 		if (err == AVERROR_EOF)
 		{
 			a.done = 1;

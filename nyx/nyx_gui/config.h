@@ -68,6 +68,7 @@ typedef struct _nyx_config
 	u32 cpu_clock;     // MHz.
 	u32 bgm_volume;    // 0 - 100 %.
 	char bgm_path[256]; // Looped WAV file. Empty for none.
+	char wallpaper_path[256]; // Video file. Empty for none.
 } nyx_config;
 
 extern hekate_config h_cfg;

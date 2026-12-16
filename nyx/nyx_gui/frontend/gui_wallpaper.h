@@ -27,6 +27,11 @@ void gui_wallpaper_sync(void);
 void gui_vic_prepare(void);
 void gui_wallpaper_hold(bool hold);
 
+// For a wallpaper that is read from the SD card as it plays. Block it while
+// something else owns the card.
+void gui_wallpaper_sd_block(bool block);
+bool gui_wallpaper_readable();
+
 /* True once VIC can be used. */
 bool gui_vic_ready(void);
 

@@ -1593,7 +1593,7 @@ static int _backup_and_restore_files(bool backup, lv_obj_t **labels)
 	return res;
 }
 
-static lv_res_t _sd_create_mbox_start_partitioning()
+static lv_res_t _sd_do_partitioning()
 {
 	lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
 	lv_obj_set_style(dark_bg, &mbox_darken);
@@ -1858,6 +1858,15 @@ exit:
 		lv_btn_set_state(part_info.partition_button, LV_BTN_STATE_INA);
 
 	return LV_RES_OK;
+}
+
+static lv_res_t _sd_create_mbox_start_partitioning()
+{
+	gui_wallpaper_sd_block(true);
+	lv_res_t res = _sd_do_partitioning();
+	gui_wallpaper_sd_block(false);
+
+	return res;
 }
 
 static lv_res_t _emmc_create_mbox_start_partitioning()
