@@ -21,6 +21,7 @@
 #include "gui.h"
 #include "gui_wallpaper.h"
 #include "gui_frost.h"
+#include "gui_bgm.h"
 #include <libs/fatfs/ff.h>
 #include "../video/video_player.h"
 
@@ -272,16 +273,21 @@ static bool _video_frame(u32 *rgb)
 
 static void _video_anim(void *params)
 {
-	if (held)
+	if (held) {
+		bgm_video_sync(false, 0);
 		return;
+	}
 
 	u32 now = get_tmr_ms();
 
 	// The frames need VIC to become pictures. Also pause while covered.
 	if (!gui_vic_ready() || (wp_active && _wallpaper_hidden())) {
 		start_ms = now - (u64)play * 1000 / fps;
+		bgm_video_sync(false, 0);
 		return;
 	}
+
+	bgm_video_sync(true, now - start_ms);
 
 	u32 due = (u64)(now - start_ms) * fps / 1000;
 	if (due <= play)
@@ -299,6 +305,7 @@ static void _video_anim(void *params)
 		// The last good picture stays.
 		lv_task_del(anim_task);
 		anim_task = NULL;
+		bgm_video_stop();
 		video_close();
 		return;
 	}
@@ -362,6 +369,10 @@ static void _video_init()
 	}
 	wp_back = 1;
 	_show((u8 *)wp_rgb[0]);
+
+	u32 rate, length_ms;
+	if (!video_audio_open(fps, &rate, &length_ms))
+		bgm_video_start(rate, length_ms);
 
 	start_ms = get_tmr_ms();
 	anim_task = lv_task_create(_video_anim, 5, LV_TASK_PRIO_MID, NULL);

@@ -38,6 +38,11 @@ void bgm_remove();
 
 void bgm_boot_start();
 
+// A wallpaper with sound takes the place of the music.
+bool bgm_video_start(u32 rate, u32 length_ms);
+void bgm_video_sync(bool playing, u32 ms);
+void bgm_video_stop();
+
 void bgm_pause();
 void bgm_resume();
 void bgm_hold(bool hold); // For output changes, on top of pause.

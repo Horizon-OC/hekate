@@ -35,4 +35,13 @@ int video_next(video_frame_t *out);
 
 void video_close(void);
 
+// The audio track of the open video, as interleaved stereo s16.
+// length_ms is how long one loop of the picture takes at the given fps.
+int video_audio_open(uint32_t fps, uint32_t *rate, uint32_t *length_ms);
+
+// Returns the frames written, 0 at the end.
+uint32_t video_audio_read(int16_t *out, uint32_t max);
+
+void video_audio_close(void);
+
 #endif

@@ -21,6 +21,7 @@
 #include "gui.h"
 #include "gui_bgm.h"
 #include "../config.h"
+#include "../video/video_player.h"
 #include <libs/fatfs/ff.h>
 
 /* ~15mins of 44.1khz stereo audio */
@@ -30,6 +31,8 @@
 #define BGM_CHUNK_SZ SZ_512K
 #define BGM_CLEAR_SZ SZ_4M
 #define BGM_LOAD_PERIOD  5
+#define BGM_VIDEO_CHUNK  4800
+#define BGM_DRIFT_MS     150
 
 static s16* bgm_buf = NULL;
 static u32 bgm_bytes = 0;
@@ -40,6 +43,8 @@ static u32 bgm_pos = 0;     // Where to go on from.
 static u32 bgm_from = 0;    // Where the current output started,
 static u32 bgm_started = 0; // and when.
 static bool bgm_playing = false;
+static bool bgm_video = false;     // The source is the wallpaper's audio track,
+static bool bgm_video_run = false; // which only plays while the wallpaper does.
 static lv_task_t *bgm_wrap_task = NULL;
 static lv_obj_t* bgm_vol_lbl = NULL;
 
@@ -171,7 +176,7 @@ static void _bgm_wrap(void *unused)
 
 static void _bgm_play()
 {
-	if (!bgm_bytes || bgm_paused || bgm_held)
+	if (!bgm_bytes || bgm_paused || bgm_held || (bgm_video && !bgm_video_run))
 		return;
 
 	audio_set_digital_volume(n_cfg.bgm_volume);
@@ -196,6 +201,12 @@ static void _bgm_load_stop()
 
 	lv_task_del(load_task);
 	load_task = NULL;
+
+	if (bgm_video)
+	{
+		video_audio_close();
+		return;
+	}
 
 	if (load_open)
 		f_close(&load_fp);
@@ -257,6 +268,107 @@ static void _bgm_load_step(void *params)
 	}
 
 	_bgm_load_stop();
+}
+
+static void _bgm_video_step(void *params)
+{
+	u32 total = load_frames * 4;
+	if (load_cleared < total)
+	{
+		u32 size = MIN(total - load_cleared, BGM_CLEAR_SZ);
+		memset((u8 *)bgm_buf + load_cleared, 0, size);
+		load_cleared += size;
+
+		return;
+	}
+
+	u32 frames = MIN(load_frames - load_done, BGM_VIDEO_CHUNK);
+	u32 got = video_audio_read(bgm_buf + load_done * 2, frames);
+	load_done += got;
+
+	bpmp_mmu_maintenance(BPMP_MMU_MAINT_CLEAN_WAY, false);
+
+	bool end = !got || load_done >= load_frames;
+
+	// Decoding is far faster than playback, so a second of lead is plenty.
+	// A track shorter than the picture ends in the cleared silence.
+	if (!bgm_bytes && (end || load_done >= load_wav.sample_rate))
+		bgm_bytes = total;
+
+	if (end)
+		_bgm_load_stop();
+}
+
+bool bgm_video_start(u32 rate, u32 length_ms)
+{
+	u64 frames = (u64)length_ms * rate / 1000;
+	if (!frames || frames > BGM_BUF_SZ / 4)
+	{
+		video_audio_close();
+		return false;
+	}
+
+	if (!bgm_buf)
+		bgm_buf = (s16 *)ALIGN((u32)malloc(BGM_BUF_SZ + 128), 128); // HDA alignment.
+
+	bgm_video = true;
+	bgm_video_run = false;
+	bgm_bytes = 0;
+	bgm_pos = 0;
+	bgm_rate = rate;
+	load_wav.sample_rate = rate;
+	load_frames = frames;
+	load_done = 0;
+	load_cleared = 0;
+	load_task = lv_task_create(_bgm_video_step, BGM_LOAD_PERIOD, LV_TASK_PRIO_LOW, NULL);
+
+	return true;
+}
+
+void bgm_video_sync(bool playing, u32 ms)
+{
+	if (!bgm_video)
+		return;
+
+	bgm_video_run = playing;
+	if (!playing)
+	{
+		if (bgm_playing)
+			_bgm_halt();
+		return;
+	}
+
+	if (!bgm_bytes || bgm_paused || bgm_held)
+		return;
+
+	u32 want = (u64)ms * bgm_rate / 1000 * 4 % bgm_bytes;
+	if (bgm_playing)
+	{
+		u32 now = (bgm_from + (u64)(get_tmr_ms() - bgm_started) * bgm_rate / 1000 * 4) % bgm_bytes;
+		u32 off = now > want ? now - want : want - now;
+		off = MIN(off, bgm_bytes - off); // Either way around the loop.
+		if (off < bgm_rate * 4 / 1000 * BGM_DRIFT_MS)
+			return;
+
+		_bgm_halt();
+	}
+
+	bgm_pos = want;
+	_bgm_play();
+}
+
+void bgm_video_stop()
+{
+	if (!bgm_video)
+		return;
+
+	_bgm_load_stop();
+	_bgm_halt();
+	bgm_video = false;
+	bgm_bytes = 0;
+	bgm_pos = 0;
+
+	bgm_boot_start();
 }
 
 static const char *_bgm_load_start(const char *path)
@@ -348,7 +460,8 @@ void bgm_hold(bool hold)
 
 const char *bgm_set(const char *path)
 {
-	const char *err = _bgm_load_start(path);
+	// While the wallpaper has sound, the music is only remembered.
+	const char *err = bgm_video ? NULL : _bgm_load_start(path);
 	if (err)
 		return err;
 
@@ -365,17 +478,20 @@ bool bgm_is_current(const char *path)
 
 void bgm_remove()
 {
-	_bgm_load_stop();
-	_bgm_halt();
-	bgm_bytes = 0;
-	bgm_pos = 0;
+	if (!bgm_video)
+	{
+		_bgm_load_stop();
+		_bgm_halt();
+		bgm_bytes = 0;
+		bgm_pos = 0;
+	}
 	n_cfg.bgm_path[0] = 0;
 	create_nyx_config_entry(false);
 }
 
 void bgm_boot_start()
 {
-	if (n_cfg.bgm_path[0])
+	if (n_cfg.bgm_path[0] && !bgm_video)
 		_bgm_load_start(n_cfg.bgm_path);
 }
 
@@ -419,7 +535,8 @@ lv_res_t bgm_volume_dialog(lv_obj_t *btn)
 
 	char *text = malloc(sizeof(n_cfg.bgm_path) + 192);
 	s_printf(text, "#C7EA46 Background music#%s\n%s\n\n#888888 Long press WAV to set.#",
-		load_task ? " (loading)" : "", n_cfg.bgm_path[0] ? n_cfg.bgm_path : "Disabled");
+		load_task ? " (loading)" : "",
+		bgm_video ? "Playing the wallpaper's audio" : n_cfg.bgm_path[0] ? n_cfg.bgm_path : "Disabled");
 	lv_mbox_set_text(mbox, text);
 	free(text);
 

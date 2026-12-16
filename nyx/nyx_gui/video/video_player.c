@@ -252,3 +252,226 @@ int video_next(video_frame_t *out)
 
 	return -1;
 }
+
+/*
+ * Audio has a demuxer of its own over the same file, so that it can run ahead
+ * of the picture.
+ */
+static struct
+{
+	uint32_t pos;
+
+	AVFormatContext *fmt;
+	AVIOContext *io;
+	AVCodecContext *codec;
+	AVPacket *packet;
+	AVFrame *frame;
+	int stream;
+	int draining;
+	int done;
+	int used; // Samples of the frame already handed out.
+} a;
+
+static int _audio_read(void *opaque, uint8_t *buf, int size)
+{
+	uint32_t left = v.size - a.pos;
+	if (!left)
+		return AVERROR_EOF;
+	if ((uint32_t)size > left)
+		size = left;
+
+	memcpy(buf, v.data + a.pos, size);
+	a.pos += size;
+	return size;
+}
+
+static int64_t _audio_seek(void *opaque, int64_t offset, int whence)
+{
+	whence &= ~AVSEEK_FORCE;
+
+	if (whence == AVSEEK_SIZE)
+		return v.size;
+	if (whence == SEEK_CUR)
+		offset += a.pos;
+	else if (whence == SEEK_END)
+		offset += v.size;
+
+	if (offset < 0 || offset > v.size)
+		return AVERROR(EINVAL);
+	a.pos = offset;
+	return offset;
+}
+
+void video_audio_close(void)
+{
+	av_frame_free(&a.frame);
+	av_packet_free(&a.packet);
+	avcodec_free_context(&a.codec);
+	avformat_close_input(&a.fmt);
+	if (a.io)
+	{
+		av_freep(&a.io->buffer);
+		avio_context_free(&a.io);
+	}
+	memset(&a, 0, sizeof(a));
+}
+
+int video_audio_open(uint32_t fps, uint32_t *rate, uint32_t *length_ms)
+{
+	memset(&a, 0, sizeof(a));
+	if (!v.fmt || !fps)
+		return -1;
+
+	uint8_t *buf = av_malloc(IO_SZ);
+	if (!buf)
+		return -1;
+	a.io = avio_alloc_context(buf, IO_SZ, 0, NULL, _audio_read, NULL, _audio_seek);
+	if (!a.io)
+	{
+		av_free(buf);
+		return -1;
+	}
+
+	a.fmt = avformat_alloc_context();
+	if (!a.fmt)
+		goto fail;
+	a.fmt->pb = a.io;
+
+	if (avformat_open_input(&a.fmt, NULL, NULL, NULL) < 0 ||
+		avformat_find_stream_info(a.fmt, NULL) < 0)
+		goto fail;
+
+	const AVCodec *codec = NULL;
+	a.stream = av_find_best_stream(a.fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
+	if (a.stream < 0 || !codec)
+		goto fail;
+
+	for (unsigned int i = 0; i < a.fmt->nb_streams; i++)
+		if ((int)i != a.stream)
+			a.fmt->streams[i]->discard = AVDISCARD_ALL;
+
+	a.codec  = avcodec_alloc_context3(codec);
+	a.packet = av_packet_alloc();
+	a.frame  = av_frame_alloc();
+	if (!a.codec || !a.packet || !a.frame ||
+		avcodec_parameters_to_context(a.codec, a.fmt->streams[a.stream]->codecpar) < 0)
+		goto fail;
+
+	a.codec->thread_count = 1;
+	if (avcodec_open2(a.codec, codec, NULL) < 0 || a.codec->sample_rate < 8000)
+		goto fail;
+
+	switch (a.codec->sample_fmt)
+	{
+	case AV_SAMPLE_FMT_U8:  case AV_SAMPLE_FMT_U8P:
+	case AV_SAMPLE_FMT_S16: case AV_SAMPLE_FMT_S16P:
+	case AV_SAMPLE_FMT_S32: case AV_SAMPLE_FMT_S32P:
+	case AV_SAMPLE_FMT_FLT: case AV_SAMPLE_FMT_FLTP:
+		break;
+	default:
+		goto fail;
+	}
+
+	// The picture runs at a whole fps, so its loop is measured in frames.
+	const AVStream *video = v.fmt->streams[v.stream];
+	int64_t frames = video->nb_frames;
+	if (frames <= 0 && v.fmt->duration > 0)
+	{
+		AVRational real = av_guess_frame_rate(v.fmt, v.fmt->streams[v.stream], NULL);
+		if (real.num > 0 && real.den > 0)
+			frames = av_rescale(v.fmt->duration, real.num, (int64_t)real.den * AV_TIME_BASE);
+	}
+	if (frames <= 0)
+		goto fail;
+
+	*rate = a.codec->sample_rate;
+	*length_ms = frames * 1000 / fps;
+	return 0;
+
+fail:
+	video_audio_close();
+	return -1;
+}
+
+static int16_t _sample(const AVFrame *f, int ch, int i)
+{
+	int planar = av_sample_fmt_is_planar(f->format);
+	const uint8_t *data = f->extended_data[planar ? ch : 0];
+	int n = planar ? i : i * f->ch_layout.nb_channels + ch;
+
+	switch (av_get_packed_sample_fmt(f->format))
+	{
+	case AV_SAMPLE_FMT_U8:
+		return (data[n] - 128) << 8;
+	case AV_SAMPLE_FMT_S16:
+		return ((const int16_t *)data)[n];
+	case AV_SAMPLE_FMT_S32:
+		return ((const int32_t *)data)[n] >> 16;
+	default:
+	{
+		float s = ((const float *)data)[n] * 32767.0f;
+		return s > 32767.0f ? 32767 : s < -32768.0f ? -32768 : (int16_t)s;
+	}
+	}
+}
+
+uint32_t video_audio_read(int16_t *out, uint32_t max)
+{
+	uint32_t got = 0;
+	int errors = 0;
+
+	while (a.codec && !a.done && got < max && errors < 64)
+	{
+		const AVFrame *f = a.frame;
+		if (a.used < f->nb_samples)
+		{
+			int channels = f->ch_layout.nb_channels;
+			for (; a.used < f->nb_samples && got < max; a.used++, got++)
+			{
+				int32_t l = _sample(f, 0, a.used);
+				int32_t r = channels > 1 ? _sample(f, 1, a.used) : l;
+				if (channels >= 6)
+				{
+					// 5.1: fold the center in, where the voices are.
+					int32_t c = _sample(f, 2, a.used);
+					l = (l * 2 + c) / 3;
+					r = (r * 2 + c) / 3;
+				}
+				out[got * 2]     = l;
+				out[got * 2 + 1] = r;
+			}
+			continue;
+		}
+
+		av_frame_unref(a.frame);
+		a.used = 0;
+
+		int err = avcodec_receive_frame(a.codec, a.frame);
+		if (!err)
+			continue;
+		if (err == AVERROR_EOF)
+		{
+			a.done = 1;
+			break;
+		}
+		if (err != AVERROR(EAGAIN))
+			errors++;
+		if (a.draining)
+		{
+			errors++;
+			continue;
+		}
+
+		if (av_read_frame(a.fmt, a.packet) < 0)
+		{
+			a.draining = 1;
+			avcodec_send_packet(a.codec, NULL);
+			continue;
+		}
+		if (a.packet->stream_index == a.stream && avcodec_send_packet(a.codec, a.packet) < 0)
+			errors++;
+		av_packet_unref(a.packet);
+	}
+
+	return got;
+}
