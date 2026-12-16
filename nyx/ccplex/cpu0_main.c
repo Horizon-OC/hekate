@@ -22,7 +22,6 @@
 #include "cpu0_dfll.h"
 #include "cpu0_host.h"
 #include "cpu0_rt.h"
-#include "cpu1.h"
 
 #define MBOX ((cpu0_mbox_t *)CPU0_MBOX_ADDR)
 
@@ -95,7 +94,6 @@ void nyx_cpu0_request(u32 req, u32 arg)
     MBOX->stopping = 1;
     _publish();
 
-    cpu1_decoder_stop();
     nvdec_end();
     hw_display_external_end();
     cpu0_dfll_disable();

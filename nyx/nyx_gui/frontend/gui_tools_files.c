@@ -22,6 +22,7 @@
 #include "gui.h"
 #include "gui_tools_files.h"
 #include "gui_bgm.h"
+#include "gui_download.h"
 #include <libs/fatfs/ff.h>
 
 #define FM_PATH_SIZE     1024
@@ -1637,13 +1638,20 @@ void create_tab_files(lv_theme_t *th, lv_obj_t *parent)
 		lv_btn_set_style(toolbtn, LV_BTN_STYLE_REL, &btn_transp_rel);
 		lv_btn_set_style(toolbtn, LV_BTN_STYLE_PR, &btn_transp_pr);
 	}
-	lv_obj_set_size(toolbtn, LV_HOR_RES * 16 / 100, LV_VER_RES * 60 / 100);
-	lv_obj_align(toolbtn, list, LV_ALIGN_OUT_RIGHT_MID, LV_DPI / 2, 0);
+	lv_obj_set_size(toolbtn, LV_HOR_RES * 16 / 100, LV_VER_RES * 39 / 100);
+	lv_obj_align(toolbtn, list, LV_ALIGN_OUT_RIGHT_TOP, LV_DPI / 2, 0);
 
 	lv_obj_t *toolbtn_lbl = lv_label_create(toolbtn, NULL);
 	lv_label_set_align(toolbtn_lbl, LV_LABEL_ALIGN_CENTER);
 	lv_label_set_static_text(toolbtn_lbl, SYMBOL_LIST"\n\nFile\nTools\n\n"SYMBOL_RIGHT);
 	lv_btn_set_action(toolbtn, LV_BTN_ACTION_CLICK, _fm_tools_action);
+
+	lv_obj_t *dlbtn = lv_btn_create(parent, toolbtn);
+	lv_obj_clean(dlbtn);
+	lv_obj_set_size(dlbtn, LV_HOR_RES * 16 / 100, LV_VER_RES * 19 / 100);
+	lv_obj_align(dlbtn, toolbtn, LV_ALIGN_OUT_BOTTOM_MID, 0, LV_VER_RES * 2 / 100);
+	lv_label_set_static_text(lv_label_create(dlbtn, NULL), SYMBOL_DOWNLOAD"  Network");
+	lv_btn_set_action(dlbtn, LV_BTN_ACTION_CLICK, download_open);
 
 	lv_obj_t *status_lbl = lv_label_create(parent, NULL);
 	lv_label_set_long_mode(status_lbl, LV_LABEL_LONG_DOT);

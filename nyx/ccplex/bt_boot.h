@@ -30,7 +30,8 @@ typedef struct
 	u32 hcd, hcd_size; // The firmware patch, 0 for none.
 	u32 slow, has_host;
 	u8 host[6];
-	u8 pad0[64 - 6 * 4 - 6];
+	u32 keep_wlan; // Wi-Fi is up: its reset line stays.
+	u8 pad0[64 - 8 * 4 - 4];
 	// BPMP.
 	volatile u32 done; // seq once over.
 	u32 result, acl_credits;

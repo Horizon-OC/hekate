@@ -19,6 +19,7 @@
 #include <string.h>
 #include "bt.h"
 #include "bt_keys.h"
+#include "../wifi/wifi.h"
 #include "../../ccplex/bt_boot.h"
 
 #define GPH_OUT  0x12C
@@ -248,7 +249,7 @@ static void _power_down(void)
     GP_MWR(GPH_MOUT, GPIO_PIN_4, 0);
     (void)GPIO(GPH_OUT);
     BT_UART_REGS->UART_MCR = 0;
-    for (u32 i = 0; i < ARRAY_SIZE(s_rails); i++)
+    for (u32 i = 0; i < ARRAY_SIZE(s_rails) && !wifi_active(); i++)
         i2c_send_byte(I2C_5, MAX77620_I2C_ADDR, s_rails[i].cfg, s_rail_saved[i]);
     i2c_send_byte(I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_AME_GPIO, s_ame_saved);
     i2c_send_byte(I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_CNFG1_32K, s_32k_saved);
@@ -1395,6 +1396,7 @@ static void _boot_start(void)
     BOOT->hcd_size = s_hcd ? size : 0;
     BOOT->slow = s_slow;
     BOOT->has_host = bt_keys_host((u8 *)BOOT->host);
+    BOOT->keep_wlan = wifi_active();
     BOOT->abort = 0;
     BOOT->seq++;
     _dcache_flush(BOOT, 64);

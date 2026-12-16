@@ -42,10 +42,6 @@ _start:
     msr     vbar_el3, x0
     isb
 
-    mrs     x0, mpidr_el1
-    and     x0, x0, #0xFF
-    cbnz    x0, secondary_start
-
     ldr     x0, =CPU0_STACK_TOP
     mov     sp, x0
 
@@ -60,29 +56,6 @@ _start:
 
 park:
     wfe
-    b       park
-
-secondary_start:
-    mov     x19, x0                     // Core number.
-
-    tlbi    alle3
-    ic      iallu
-    dsb     sy
-    isb
-
-    ldr     x0, =cpu0_ttb_l1
-    bl      cpu0_mmu_enable
-
-    ldr     x0, =CPU1_STACK_TOP
-    cmp     x19, #1
-    b.eq    3f
-    ldr     x0, =WP_STACK_ADDR          // CPU2 and CPU3: 2MB each.
-    sub     x1, x19, #1
-    add     x0, x0, x1, lsl #21
-3:  mov     sp, x0
-
-    mov     w0, w19
-    bl      secondary_main
     b       park
 
 /* void cpu0_mmu_enable(const u64 *table). Uses no stack. */
@@ -107,42 +80,6 @@ cpu0_mmu_enable:
     msr     sctlr_el3, x1
     isb
     ret
-
-    .section .text.cpu1_offline, "ax"
-    .global cpu1_offline
-cpu1_offline:
-    mrs     x0, sctlr_el3
-    bic     x0, x0, #SCTLR_C            // D-cache off.
-    msr     sctlr_el3, x0
-    isb
-
-    msr     csselr_el1, xzr             // L1 data.
-    isb
-    mrs     x0, ccsidr_el1
-    and     w1, w0, #7
-    add     w1, w1, #4                  // Set shift.
-    ubfx    w2, w0, #3, #10             // Ways - 1.
-    ubfx    w3, w0, #13, #15            // Sets - 1.
-    clz     w4, w2                      // Way shift.
-1:  mov     w5, w2
-2:  lsl     w6, w5, w4
-    lsl     w7, w3, w1
-    orr     w6, w6, w7
-    dc      cisw, x6
-    subs    w5, w5, #1
-    b.ge    2b
-    subs    w3, w3, #1
-    b.ge    1b
-    dsb     sy
-    clrex
-
-    mrs     x0, CPUECTLR_EL1
-    bic     x0, x0, #SMPEN
-    msr     CPUECTLR_EL1, x0
-    isb
-    dsb     sy
-3:  wfi
-    b       3b
 
 /* cpu0_fault(kind, ESR, fault address, PC) */
     .macro  fault_entry kind

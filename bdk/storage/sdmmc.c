@@ -281,14 +281,15 @@ int sdmmc_storage_end(sdmmc_storage_t *storage)
 {
 	DPRINTF("[SDMMC%d] end\n", storage->sdmmc->id);
 
-	if (_sdmmc_storage_go_idle_state(storage))
-		return 1;
+	// mitigate issue with ccplex sdmmc.
+	// who knows why this happens
+	int res = _sdmmc_storage_go_idle_state(storage);
 
 	sdmmc_end(storage->sdmmc);
 
 	storage->initialized = 0;
 
-	return 0;
+	return res;
 }
 
 static int _sdmmc_storage_handle_io_error(sdmmc_storage_t *storage, bool first_reinit)

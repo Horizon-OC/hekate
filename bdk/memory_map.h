@@ -59,16 +59,13 @@
 #define CPU0_MBOX_ADDR  0x84801000 // Mailbox.
 #define CPU0_BT_ADDR    0x84802000 // Radio bring-up job for the BPMP.
 #define CPU0_STACK_TOP  0x84A00000
-#define CPU1_STACK_TOP  0x84C00000 // AV1 decoder core.
 #define CPU0_HEAP_ADDR  0x84C00000 // Up to SMMU_HEAP_ADDR.
 
 // Virtual disk / Chainloader buffers.
 #define RAM_DISK_ADDR 0x95000000
 #define  RAM_DISK_SZ  0x50000000 // 1280MB.
 
-// Animated wallpaper frames. The AV1 decoder fills six YUV ones, up to
-// 0xF7870000, and VIC converts them into the two RGB ones.
-#define WP_FRAMES_ADDR 0xF7000000
+// Animated wallpaper. VIC converts the decoded frames into the two RGB ones.
 #define WP_RGB_ADDR    0xF7880000 // Up to 0xF7F88000.
 
 // HDA rings
@@ -89,11 +86,8 @@
 #define  TV_FB_COUNT              3
 
 // Animated wallpaper. Shares the RAM disk, so only one of the two is in use.
-#define WP_ARENA_ADDR  0x96000000 // AV1 decoder memory.
-#define  WP_ARENA_SZ   0x4000000  // 64MB.
 #define WP_FILE_ADDR   0x9A000000 // The compressed stream.
 #define  WP_FILE_SZ    0x10000000 // 256MB.
-#define WP_STACK_ADDR  0xAA000000 // CPU2 and CPU3 stacks, 2MB each.
 
 // Video player memory. Shares the RAM disk, like the wallpaper.
 #define FF_ARENA_ADDR 0xB0200000

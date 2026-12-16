@@ -90,6 +90,9 @@ static void _sleep(u32 ms)
 
 static void _wl_reg_on_restore(void)
 {
+	if (_job->keep_wlan)
+		return;
+
 	PINMUX_AUX(PMX_PH1_WL_REG_ON) = PINMUX_INPUT_ENABLE | PINMUX_PULL_DOWN;
 	GP_MWR(GPH_MOUT, GPIO_PIN_1, 1);
 	GP_MWR(GPH_MCNF, GPIO_PIN_1, 1);
@@ -123,6 +126,9 @@ static void _pads_park(void)
 	GP_MWR(GPH_MOUT, GPIO_PIN_4, 0);
 	GP_MWR(GPH_MCNF, GPIO_PIN_4, 1);
 	GP_MWR(GPH_MOE,  GPIO_PIN_4, 1);
+
+	if (_job->keep_wlan)
+		return;
 
 	PINMUX_AUX(PMX_PH1_WL_REG_ON) = PINMUX_INPUT_ENABLE | PINMUX_PULL_DOWN;
 	GP_MWR(GPH_MOUT, GPIO_PIN_1, 0);

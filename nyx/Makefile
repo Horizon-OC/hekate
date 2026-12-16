@@ -63,7 +63,9 @@ CPU0_NAMES += diskio ff ffunicode ffsystem blz bt bt_keys gui_bt_pair \
 # CPU0's own parts (ccplex/).
 CPU0_NAMES += envideo_bm video_mem video_os video_player
 
-CPU0_NAMES += cpu0_start cpu0_main cpu0_libc cpu0_stubs cpu0_dfll cpu1_decoder
+CPU0_NAMES += gui_download wifi wifi_co wifi_drv net wpa wlanfw wlanfw_parse lz4 inet https ftp ftp_socket_lwip ftp_vfs_fatfs ftpsrv unzip
+
+CPU0_NAMES += cpu0_start cpu0_main cpu0_libc cpu0_stubs cpu0_dfll
 
 OBJS := $(addsuffix .o, $(OBJS))
 OBJS := $(addprefix $(BUILDDIR)/, $(OBJS))
@@ -126,39 +128,48 @@ CPU0_CFLAGS = $(CPU0_ARCH) -Ofast -ffreestanding -fno-builtin -fno-stack-protect
 		-Wall -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
 		-Wno-pointer-to-int-cast -Wno-int-to-pointer-cast \
 		$(CUSTOMDEFINES) -DNYX_CPU0_IMAGE -DBDK_HW_EXTRA_DEINIT \
-		$(BDKINC) -I../bdk/libs -I../bdk/libs/lvgl -Iccplex -I$(DAV1D_DIR)/include
+		$(BDKINC) -I../bdk/libs -I../bdk/libs/lvgl -Iccplex \
+		-I$(SOURCEDIR)/inet/port -I$(LWIP_DIR)/src/include -I$(MBEDTLS_DIR)/include \
+		'-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -I$(MINIZ_DIR) $(MINIZ_DEFS) $(FTPSRV_DEFS)
+FTPSRV_DIR  := ../thirdparty/ftpsrv
+FTPSRV_DEFS := -I$(FTPSRV_DIR) -I$(SOURCEDIR)/inet '-DFTP_SOCKET_HEADER="ftp_socket_lwip.h"' '-DFTP_VFS_HEADER="ftp_vfs_fatfs.h"' \
+		'-DFTPSRV_VERSION_STR="nyx"' -DHAVE_STRNCASECMP=1 -DFTP_MAX_SESSIONS=4 -DFTP_PATHNAME_SIZE=768 -DFTP_FILE_BUFFER_SIZE=16384
+vpath ftpsrv.c $(FTPSRV_DIR)
+MINIZ_DIR   := ../thirdparty/miniz
+MINIZ_DEFS  := -DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ARCHIVE_WRITING_APIS -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -DMINIZ_NO_MALLOC
 CPU0_LDFLAGS = $(CPU0_ARCH) -nostdlib -T ccplex/cpu0.ld -Wl,--gc-sections
 
 TRACK_CPU0 = $(CPU0_BUILDDIR)/.cflags
 
-DAV1D_DIR      := ../thirdparty/dav1d
-DAV1D_BUILDDIR := $(CPU0_BUILDDIR)/dav1d
-DAV1D_C    := cdf cpu ctx data decode dequant_tables getbits intra_edge itx_1d lf_mask lib log mem \
-		msac obu pal picture qm ref refmvs scan tables thread_task warpmv wedge arm/cpu
-DAV1D_TMPL := cdef_apply_tmpl cdef_tmpl fg_apply_tmpl filmgrain_tmpl ipred_prepare_tmpl ipred_tmpl \
-		itx_tmpl lf_apply_tmpl loopfilter_tmpl looprestoration_tmpl lr_apply_tmpl mc_tmpl recon_tmpl
-DAV1D_ASM  := itx looprestoration_common msac refmvs cdef filmgrain ipred loopfilter looprestoration mc
-DAV1D_OBJS := $(addprefix $(DAV1D_BUILDDIR)/, $(addsuffix .c.o, $(DAV1D_C) $(DAV1D_TMPL)) \
-		$(addprefix arm/64/, $(addsuffix .S.o, $(DAV1D_ASM))))
+# lwIP and mbedTLS, for HTTPS over Wi-Fi.
+LWIP_DIR    := ../thirdparty/lwip
+MBEDTLS_DIR := ../thirdparty/mbedtls
+NET_LIB_OBJS := $(patsubst $(LWIP_DIR)/src/%.c, $(CPU0_BUILDDIR)/lwip/%.o, \
+		$(wildcard $(LWIP_DIR)/src/core/*.c $(LWIP_DIR)/src/core/ipv4/*.c) $(LWIP_DIR)/src/netif/ethernet.c) \
+		$(CPU0_BUILDDIR)/miniz/miniz.o \
+		$(patsubst $(MBEDTLS_DIR)/library/%.c, $(CPU0_BUILDDIR)/mbedtls/%.o, $(wildcard $(MBEDTLS_DIR)/library/*.c))
 
-# Allocations are renamed to CPU1's own pool: the Nyx heap is not thread safe.
-DAV1D_CFLAGS = $(CPU0_ARCH) -O3 -std=gnu11 -DNDEBUG -fomit-frame-pointer -fno-stack-protector -fno-pic \
-		-fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -w \
-		-Dmalloc=nyxdec_malloc -Dfree=nyxdec_free -Drealloc=nyxdec_realloc \
-		-Dcalloc=nyxdec_calloc -Dmemalign=nyxdec_memalign \
-		-I$(DAV1D_DIR)/baremetal -I$(DAV1D_DIR) -I$(DAV1D_DIR)/include -I$(DAV1D_DIR)/src
+NET_LIB_CFLAGS = $(CPU0_ARCH) -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-strict-aliasing \
+		-fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -std=gnu11 -w \
+		-I$(SOURCEDIR)/inet/port '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>'
 
-$(addprefix $(DAV1D_BUILDDIR)/, $(addsuffix .c.o, $(DAV1D_TMPL))): DAV1D_EXTRA := -DBITDEPTH=8
-
-$(DAV1D_BUILDDIR)/%.c.o: $(DAV1D_DIR)/src/%.c $(TRACK_CPU0)
+$(CPU0_BUILDDIR)/lwip/%.o: $(LWIP_DIR)/src/%.c $(TRACK_CPU0)
 	@mkdir -p $(dir $@)
 	@$(NYXECHO) Building $@
-	@$(CPU0_CC) $(DAV1D_CFLAGS) $(DAV1D_EXTRA) -MMD -MP -c $< -o $@
+	@$(CPU0_CC) $(NET_LIB_CFLAGS) -I$(LWIP_DIR)/src/include -MMD -MP -c $< -o $@
 
-$(DAV1D_BUILDDIR)/%.S.o: $(DAV1D_DIR)/src/%.S $(TRACK_CPU0)
+$(CPU0_BUILDDIR)/mbedtls/%.o: $(MBEDTLS_DIR)/library/%.c $(TRACK_CPU0)
 	@mkdir -p $(dir $@)
 	@$(NYXECHO) Building $@
-	@$(CPU0_CC) $(DAV1D_CFLAGS) -MMD -MP -c $< -o $@
+	@$(CPU0_CC) $(NET_LIB_CFLAGS) -I$(MBEDTLS_DIR)/include -I$(MBEDTLS_DIR)/library -MMD -MP -c $< -o $@
+
+$(CPU0_BUILDDIR)/miniz/miniz.o: $(MINIZ_DIR)/miniz.c $(TRACK_CPU0)
+	@mkdir -p $(dir $@)
+	@$(NYXECHO) Building $@
+	@$(CPU0_CC) $(NET_LIB_CFLAGS) $(MINIZ_DEFS) -MMD -MP -c $< -o $@
+
+# bdk's bool has to come before stdbool.h's.
+$(CPU0_BUILDDIR)/ftpsrv.o: CPU0_CFLAGS += -include utils/types.h
 
 # FFmpeg with the envideo (NVDEC) hwaccel. See thirdparty/ffmpeg/README.txt.
 # These use it, so they need its headers and a hosted libc.
@@ -206,6 +217,10 @@ $(TRACK_CPU0): | $(CPU0_BUILDDIR)
 # Runs before the MMU is on, where unaligned accesses fault.
 $(CPU0_BUILDDIR)/cpu0_main.o: CPU0_EXTRA := -mstrict-align
 
+# The Wi-Fi driver reads device memory and unaligned firmware messages.
+$(addprefix $(CPU0_BUILDDIR)/, wifi_drv.o net.o wpa.o): CPU0_EXTRA := -O2 -mstrict-align -mgeneral-regs-only \
+		-fno-tree-loop-distribute-patterns -fno-strict-aliasing
+
 $(CPU0_BUILDDIR)/%.o: %.c $(TRACK_CPU0) | $(CPU0_BUILDDIR)
 	@$(NYXECHO) Building $@
 	@$(CPU0_CC) $(CPU0_CFLAGS) $(CPU0_EXTRA) -MMD -MP -c $< -o $@
@@ -215,8 +230,8 @@ $(CPU0_BUILDDIR)/%.o: %.S $(TRACK_CPU0) | $(CPU0_BUILDDIR)
 	@$(CPU0_CC) $(CPU0_CFLAGS) -MMD -MP -c $< -o $@
 
 # Nyx has its own strtol and strtoul. The linker takes the first definition.
-$(CPU0_BUILDDIR)/cpu0.elf: $(CPU0_OBJS) $(DAV1D_OBJS) $(FFMPEG_BUILDDIR)/libffmpeg.a
-	@$(CPU0_CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) $(DAV1D_OBJS) -Wl,--allow-multiple-definition -Wl,--start-group $(FFMPEG_BUILDDIR)/libffmpeg.a \
+$(CPU0_BUILDDIR)/cpu0.elf: $(CPU0_OBJS) $(NET_LIB_OBJS) $(FFMPEG_BUILDDIR)/libffmpeg.a
+	@$(CPU0_CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) $(NET_LIB_OBJS) -Wl,--allow-multiple-definition -Wl,--start-group $(FFMPEG_BUILDDIR)/libffmpeg.a \
 		-lc -lm -lgcc -Wl,--end-group -o $@
 
 $(CPU0_BUILDDIR)/cpu0.bin: $(CPU0_BUILDDIR)/cpu0.elf
@@ -225,7 +240,7 @@ $(CPU0_BUILDDIR)/cpu0.bin: $(CPU0_BUILDDIR)/cpu0.elf
 
 $(BUILDDIR)/cpu0_blob.o: $(CPU0_BUILDDIR)/cpu0.bin
 
--include $(CPU0_OBJS:.o=.d) $(DAV1D_OBJS:.o=.d)
+-include $(CPU0_OBJS:.o=.d) $(NET_LIB_OBJS:.o=.d)
 
 .PHONY: all clean ffmpeg
 

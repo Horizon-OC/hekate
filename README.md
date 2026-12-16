@@ -21,7 +21,9 @@ It contains:
    - Background music
    - Audio is also supported in the dock via HDA driver
  - Animated wallpaper
-   - AV1 via dav1d, H.264, H.265, VP8 and VP9 via NVDEC
+   - H.264, H.265, VP8 and VP9 via NVDEC
+ - WiFi support
+   - Passwords are saved to SD encrypted via some console-specific data. This is not *totally* secure. However, if you don't share your CAL0 (or any part of it, like serial/battery lot) you should be fine
 
 # hekate - Nyx
 
@@ -270,11 +272,7 @@ Open source and free packages used:
 
 ### Animated wallpaper
 
-Convert a video with `tools/make_wallpaper.py` (needs ffmpeg) and copy the result to
-`bootloader/res/`. It is used instead of `background.bmp`; `.nxv` wins if both are there.
+Put a video in `bootloader/res/` as `wallpaper.mp4` (or `.mkv`, `.webm`, `.mov`, `.avi`). It is used instead
+of `background.bmp`, and decoded on NVDEC. AV1 is not supported by the console's decoder.
+`python tools/make_wallpaper.py in.mp4 wallpaper.mp4 --fps 30` (needs ffmpeg) makes a 1280x720 H.264 one.
 The partition managers are disabled while it is in use.
-
-| Command | Notes |
-| --- | --- |
-| `python tools/make_wallpaper.py in.mp4 wallpaper.ivf --fps 30` | AV1: small, decoded on a second CPU core. |
-| `python tools/make_wallpaper.py in.mp4 wallpaper.nxv` | Raw: lightest to show, but large and limited by SD speed. |

@@ -20,6 +20,7 @@
 #include <bdk.h>
 
 #include "gui.h"
+#include "../wifi/wifi.h"
 #include "gui_tools.h"
 #include "gui_tools_partition_manager.h"
 #include "gui_bt_pair.h"
@@ -210,6 +211,7 @@ static lv_res_t _create_mbox_hid(usb_ctxt_t *usbs)
 	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_set_top(mbox, true);
 
+	wifi_stop();
 	gui_bt_pair_shutdown();
 	gui_tv_shutdown();
 	usb_device_gadget_hid(usbs);
@@ -307,6 +309,7 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_set_top(mbox, true);
 
+	wifi_stop();
 	gui_bt_pair_shutdown();
 	gui_tv_shutdown();
 	// Dim backlight after restoring the console display.

@@ -695,7 +695,6 @@ static int _dump_emummc_raw_part(emmc_tool_gui_t *gui, int active_part, int part
 
 		// Flush BIS cache, deinit, clear BIS keys slots and reinstate SBK.
 		nx_emmc_bis_end();
-		wallpaper_reload();
 		hos_bis_keys_clear();
 
 		s_printf(gui->txt_buf, "Writing new GPT... ");
@@ -782,7 +781,6 @@ int emummc_raw_derive_bis_keys()
 	nx_emmc_bis_init(cal0_part, false, 0);
 	nx_emmc_bis_read(0, 0x40, cal0_buff);
 	nx_emmc_bis_end();
-	wallpaper_reload();
 	emmc_gpt_free(&gpt);
 
 	nx_emmc_cal0_t *cal0 = (nx_emmc_cal0_t *)cal0_buff;

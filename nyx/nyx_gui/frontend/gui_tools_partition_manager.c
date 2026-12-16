@@ -2983,7 +2983,7 @@ lv_res_t create_window_partition_manager(bool emmc)
 		lv_obj_set_width(mbox, LV_HOR_RES / 9 * 5);
 		lv_mbox_set_text(mbox, "#FFDD00 Partition Manager is disabled#\n"
 			"while an animated wallpaper is in use.\n\n"
-			"Remove bootloader/res/wallpaper.nxv\nand restart Nyx.");
+			"Remove the wallpaper video from\nbootloader/res and restart Nyx.");
 		lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
 		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 		lv_obj_set_top(mbox, true);

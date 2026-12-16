@@ -96,3 +96,10 @@ void minerva_change_freq(minerva_freq_t freq)
     (void)freq;
 }
 void minerva_periodic_training() {}
+
+void __attribute__((noreturn)) abort(void)
+{
+    log_str("cpu0: abort\n");
+    for (;;)
+        __asm__ volatile("wfe");
+}

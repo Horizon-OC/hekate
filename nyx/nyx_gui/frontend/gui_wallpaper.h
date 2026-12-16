@@ -21,8 +21,6 @@ void wallpaper_init();
 
 bool wallpaper_active();
 
-void wallpaper_reload();
-
 bool gui_wallpaper_layer(const void *frame);
 
 void gui_wallpaper_sync(void);

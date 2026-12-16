@@ -32,6 +32,7 @@
 #include "gui_options.h"
 #include "gui_l4t_oc.h"
 #include "gui_bt_pair.h"
+#include "../wifi/wifi.h"
 #include "gui_bgm.h"
 #include "gui_wallpaper.h"
 #include "gui_frost.h"
@@ -3222,7 +3223,8 @@ static void _stop(void)
         tv.pad_saved = false;
     }
     if (tv.rails_saved) {
-        i2c_send_byte(I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_LDO7_CFG, tv.rails[0]);
+        if (!wifi_active())
+            i2c_send_byte(I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_LDO7_CFG, tv.rails[0]);
         i2c_send_byte(I2C_5, MAX77620_I2C_ADDR, MAX77620_REG_LDO8_CFG, tv.rails[1]);
         tv.rails_saved = false;
     }
@@ -3240,6 +3242,7 @@ void gui_tv_shutdown(void)
 
 void hw_display_external_end(void)
 {
+    wifi_stop();
     gui_bt_pair_shutdown();
     tv.hardware_exit = true;
     gui_tv_shutdown();
