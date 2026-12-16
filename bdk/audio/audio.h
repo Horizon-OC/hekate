@@ -22,8 +22,10 @@
 void audio_init(void);
 void audio_deinit(void);
 void audio_set_sample_rate(u32 rate);
+// how fast audio runs compared to set rate. 1000000 = exact.
+u32  audio_get_rate_ppm(void);
 
-#define AUDIO_STREAM_HALF_FRAMES 544u
+#define AUDIO_STREAM_HALF_FRAMES 8192u
 bool audio_stream_start(void);
 bool audio_stream_ready(void);
 u32  audio_stream_put(const s16 *samples, u32 frames);

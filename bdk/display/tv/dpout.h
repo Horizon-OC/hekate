@@ -87,6 +87,7 @@ typedef struct {
 int  dpout_video_start(dpout_video_t *v, const dpout_sink_t *s, u32 fb);
 void dpout_video_stop(void);
 void dpout_video_flip(u32 fb);
+bool dpout_video_flip_pending(void);
 void dpout_audio_enable(void);  /* needs video running and HDA clocks */
 void dpout_audio_disable(void);
 bool dpout_video_on(void);

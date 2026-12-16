@@ -39,7 +39,7 @@ static bool wp_active = false;
 static u32 *wp_rgb[2];
 static u32 wp_back;
 
-static u32 fps;
+static u32 fps; // In thousandths.
 static u32 play;
 static u32 start_ms;
 
@@ -51,6 +51,19 @@ static bool player_landed; // The seek's first frame has come out.
 static u32 player_target;
 static u32 player_frames;
 static char stream_path[256];
+
+// Runs at the speed of the audio output, so picture and sound don't drift apart.
+static u32 _clock_ms()
+{
+	static u32 last;
+	static u64 clock;
+
+	u32 now = get_tmr_ms();
+	clock += (u64)(now - last) * bgm_clock_ppm();
+	last = now;
+
+	return clock / 1000000;
+}
 
 static bool _wallpaper_hidden()
 {
@@ -82,9 +95,9 @@ void gui_wallpaper_hold(bool hold)
 
 	held = hold;
 	if (hold)
-		held_at = get_tmr_ms();
+		held_at = _clock_ms();
 	else
-		start_ms += get_tmr_ms() - held_at;
+		start_ms += _clock_ms() - held_at;
 }
 
 static void _show(const u8 *data)
@@ -343,43 +356,43 @@ static void _video_anim(void *params)
 		if (wp_dsc.data != shown) {
 			player_seeking = false;
 			play = player_target;
-			start_ms = get_tmr_ms() - (u64)play * 1000 / fps;
+			start_ms = _clock_ms() - (u64)play * 1000000 / fps;
 		}
 		return;
 	}
 
 	if (player && player_paused) {
-		start_ms = get_tmr_ms() - (u64)play * 1000 / fps;
+		start_ms = _clock_ms() - (u64)play * 1000000 / fps;
 		bgm_video_sync(false, 0);
 		return;
 	}
 
 	if (held || !gui_wallpaper_readable()) {
 		if (!held)
-			start_ms = get_tmr_ms() - (u64)play * 1000 / fps;
+			start_ms = _clock_ms() - (u64)play * 1000000 / fps;
 		bgm_video_sync(false, 0);
 		return;
 	}
 
-	u32 now = get_tmr_ms();
+	u32 now = _clock_ms();
 
 	// The frames need VIC to become pictures. Also pause while covered.
 	if (!gui_vic_ready() || (!player && wp_active && _wallpaper_hidden())) {
-		start_ms = now - (u64)play * 1000 / fps;
+		start_ms = now - (u64)play * 1000000 / fps;
 		bgm_video_sync(false, 0);
 		return;
 	}
 
 	bgm_video_sync(true, now - start_ms);
 
-	u32 due = (u64)(now - start_ms) * fps / 1000;
+	u32 due = (u64)(now - start_ms) * fps / 1000000;
 	if (due <= play)
 		return;
 
 	// Every frame is decoded, so a late one is caught up with a step at a time.
 	// Far behind, the schedule is given up.
 	if (due > play + 8)
-		start_ms = now - (u64)(play + 1) * 1000 / fps;
+		start_ms = now - (u64)(play + 1) * 1000000 / fps;
 	play++;
 
 	u32 *frame = wp_rgb[wp_back];
@@ -541,7 +554,7 @@ static void _video_init()
 	if (!video_audio_open(fps, &rate, &length_ms))
 		bgm_video_start(rate, length_ms);
 
-	start_ms = get_tmr_ms();
+	start_ms = _clock_ms();
 	anim_task = lv_task_create(_video_anim, 5, LV_TASK_PRIO_MID, NULL);
 }
 
@@ -570,8 +583,13 @@ void gui_player_close(void)
 
 	wp_active = false;
 	_video_init();
+	// The layer and the punch still point at the player's last frame.
 	if (!anim_task)
 		gui_wallpaper_layer_off();
+	else {
+		gui_wallpaper_layer(wp_dsc.data);
+		lv_obj_invalidate(lv_scr_act());
+	}
 	bgm_boot_start();
 }
 
@@ -622,7 +640,7 @@ bool gui_player_open(const char *path)
 	if (!video_audio_open(fps, &rate, &length_ms))
 		bgm_video_start(rate, length_ms);
 
-	start_ms = get_tmr_ms();
+	start_ms = _clock_ms();
 	anim_task = lv_task_create(_video_anim, 5, LV_TASK_PRIO_MID, NULL);
 
 	return true;
@@ -648,7 +666,7 @@ void gui_player_seek(u32 ms)
 	if (!player || !anim_task || !player_frames)
 		return;
 
-	u32 frame = MIN((u64)ms * fps / 1000, player_frames - 1);
+	u32 frame = MIN((u64)ms * fps / 1000000, player_frames - 1);
 	if (video_seek(frame))
 		return;
 
@@ -663,12 +681,12 @@ u32 gui_player_position(void)
 	if (player_frames)
 		frame %= player_frames;
 
-	return fps ? (u64)frame * 1000 / fps : 0;
+	return fps ? (u64)frame * 1000000 / fps : 0;
 }
 
 u32 gui_player_length(void)
 {
-	return fps ? (u64)player_frames * 1000 / fps : 0;
+	return fps ? (u64)player_frames * 1000000 / fps : 0;
 }
 
 void wallpaper_init()

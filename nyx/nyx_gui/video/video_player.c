@@ -164,6 +164,8 @@ void video_close(void)
 	memset(&v, 0, sizeof(v));
 }
 
+static AVRational _frame_rate(void);
+
 static int _open(const uint8_t *data, video_read_t read, uint64_t size, uint32_t *fps)
 {
 	nyxff_reset();
@@ -197,10 +199,10 @@ static int _open(const uint8_t *data, video_read_t read, uint64_t size, uint32_t
 		_check("decoder", avcodec_open2(v.codec, codec, NULL)) < 0)
 		goto fail;
 
-	AVRational rate = av_guess_frame_rate(v.fmt, v.fmt->streams[v.stream], NULL);
-	*fps = rate.num > 0 && rate.den > 0 ? (rate.num + rate.den / 2) / rate.den : 30;
-	if (!*fps || *fps > 60)
-		*fps = 30;
+	AVRational rate = _frame_rate();
+	*fps = av_rescale(rate.num, 1000, rate.den);
+	if (!*fps || *fps > 60500)
+		*fps = 30000;
 
 	return 0;
 
@@ -222,7 +224,10 @@ int video_open_stream(video_read_t read, uint64_t size, uint32_t *fps)
 
 static AVRational _frame_rate(void)
 {
-	AVRational rate = av_guess_frame_rate(v.fmt, v.fmt->streams[v.stream], NULL);
+	// The average keeps a variable rate video the right length.
+	AVRational rate = v.fmt->streams[v.stream]->avg_frame_rate;
+	if (rate.num <= 0 || rate.den <= 0)
+		rate = av_guess_frame_rate(v.fmt, v.fmt->streams[v.stream], NULL);
 	if (rate.num <= 0 || rate.den <= 0)
 		rate = (AVRational){ 30, 1 };
 
@@ -449,20 +454,19 @@ int video_audio_open(uint32_t fps, uint32_t *rate, uint32_t *length_ms)
 		goto fail;
 	}
 
-	// The picture runs at a whole fps, so its loop is measured in frames.
+	// The picture runs at a constant fps, so its loop is measured in frames.
 	const AVStream *video = v.fmt->streams[v.stream];
 	int64_t frames = video->nb_frames;
 	if (frames <= 0 && v.fmt->duration > 0)
 	{
-		AVRational real = av_guess_frame_rate(v.fmt, v.fmt->streams[v.stream], NULL);
-		if (real.num > 0 && real.den > 0)
-			frames = av_rescale(v.fmt->duration, real.num, (int64_t)real.den * AV_TIME_BASE);
+		AVRational real = _frame_rate();
+		frames = av_rescale(v.fmt->duration, real.num, (int64_t)real.den * AV_TIME_BASE);
 	}
 	if (frames <= 0)
 		goto fail;
 
 	*rate = a.codec->sample_rate;
-	*length_ms = frames * 1000 / fps;
+	*length_ms = frames * 1000000 / fps;
 	return 0;
 
 fail:

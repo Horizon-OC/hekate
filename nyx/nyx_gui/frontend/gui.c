@@ -363,27 +363,55 @@ static u32 wp_layer;
 static u32 wp_vic_src;
 static u32 wp_vic_w;
 static bool tv_compose; // VIC composites the TV picture, not the console's.
-static u32 tv_back;
 
-/* The panel is composited into the buffer it isn't scanning out, and flipped
- * to it. The display controller takes the new address at vblank. */
+/* A flip is taken at vblank. With three buffers there is always one that is
+ * neither on screen nor waiting for that, so compositing never waits. */
+typedef struct _flip_t
+{
+	u32 shown;
+	u32 pending;
+} flip_t;
+
+static flip_t panel_flip, tv_flip;
+
+static u32 _flip_free(flip_t *f, bool waiting)
+{
+	if (!waiting)
+		f->shown = f->pending;
+
+	u32 i = 0;
+	while (i == f->shown || i == f->pending)
+		i++;
+
+	return i;
+}
+
+static void _flip_queue(flip_t *f, bool waiting, u32 i)
+{
+	if (!waiting)
+		f->shown = f->pending;
+	f->pending = i;
+}
+
+static bool _disp_panel_flip_pending(void)
+{
+	return DISPLAY_A(DC_CMD_STATE_CONTROL) & WIN_A_ACT_REQ;
+}
+
 static void _disp_panel_compose(void)
 {
-	static const u32 fb[2] = { NYX_FB_ADDRESS, NYX_FB_FLIP_ADDRESS };
-	static u32 front;
+	static const u32 fb[3] = { NYX_FB_ADDRESS, NYX_FB_FLIP_ADDRESS, NYX_FB_FLIP2_ADDRESS };
+	u32 back = _flip_free(&panel_flip, _disp_panel_flip_pending());
 
-	// Until the last flip has happened, the other buffer is still on screen.
-	u32 started = get_tmr_us();
-	while ((DISPLAY_A(DC_CMD_STATE_CONTROL) & WIN_A_ACT_REQ) && (u32)(get_tmr_us() - started) < 40000)
-		gui_bt_pair_poll();
-
-	vic_set_target(fb[front ^ 1]);
+	vic_set_target(fb[back]);
 	vic_compose_poll(gui_bt_pair_poll);
 	if (vic_wait_idle_poll(gui_bt_pair_poll))
 		return;
 
-	front ^= 1;
-	display_set_framebuffer(0, (void *)fb[front]);
+	DISPLAY_A(DC_CMD_REG_ACT_CONTROL) &= ~WIN_A_ACT_HCNTR_SEL;
+
+	_flip_queue(&panel_flip, _disp_panel_flip_pending(), back);
+	display_set_framebuffer(0, (void *)fb[back]);
 }
 
 static void _disp_compose(void)
@@ -399,9 +427,9 @@ static void _disp_compose(void)
 		wp_vic_w = bg_w;
 	}
 
-	u32 tv_frame = 0;
+	u32 tv_frame = 0, tv_back = 0;
 	if (tv_compose) {
-		tv_back = (tv_back + 1) % TV_FB_COUNT;
+		tv_back = _flip_free(&tv_flip, dpout_video_flip_pending());
 		tv_frame = TV_FB_ADDRESS + tv_back * TV_FB_STRIDE;
 		vic_set_target(tv_frame);
 	}
@@ -409,6 +437,7 @@ static void _disp_compose(void)
 	if (tv_compose) {
 		vic_compose_poll(gui_bt_pair_poll);
 		vic_wait_idle_poll(gui_bt_pair_poll);
+		_flip_queue(&tv_flip, dpout_video_flip_pending(), tv_back);
 		dpout_video_flip(tv_frame);
 	} else
 		_disp_panel_compose();
@@ -431,7 +460,7 @@ static void _disp_tv_compose(bool on)
 	fb_next = fb_vic_src = NYX_FB2_ADDRESS;
 	wp_vic_src = 0;
 	wp_vic_w = 0;
-	tv_back = 0;
+	tv_flip = (flip_t){ 0 };
 	tv_compose = on;
 
 	_disp_compose();

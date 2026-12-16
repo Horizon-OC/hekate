@@ -1770,8 +1770,15 @@ static void _dump(dpout_video_t *v)
     _vlog(v, "dump: end");
 }
 
+bool dpout_video_flip_pending(void)
+{
+    return DC1(DC_CMD_STATE_CONTROL) & WIN_A_ACT_REQ;
+}
+
 void dpout_video_flip(u32 fb)
 {
+    /* Latch on vblank. On hsync the flip would tear. */
+    DC1(DC_CMD_REG_ACT_CONTROL) = DC1(DC_CMD_REG_ACT_CONTROL) & ~WIN_A_ACT_HCNTR_SEL;
     DC1(DC_CMD_DISPLAY_WINDOW_HEADER) = WINDOW_A_SELECT;
     DC1(DC_WINBUF_START_ADDR) = fb;
     DC1(DC_CMD_STATE_CONTROL) = GENERAL_UPDATE | WIN_A_UPDATE;

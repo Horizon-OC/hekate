@@ -49,6 +49,12 @@ static bool bgm_video_run = false; // which only plays while the wallpaper does.
 static bool bgm_player_on = false;
 static u32 bgm_player_vol = 50;
 
+// How much of the track has played since then, in ms. The output clock is a bit off.
+static u32 _bgm_elapsed(u32 since)
+{
+	return (u64)(get_tmr_ms() - since) * audio_get_rate_ppm() / 1000000;
+}
+
 static u32 _bgm_volume()
 {
 	return bgm_player_on ? bgm_player_vol : n_cfg.bgm_volume;
@@ -92,6 +98,11 @@ static s16 vs_prev[2], vs_cur[2];
 static s16 vs_src[BGM_VIDEO_CHUNK * 2];
 static u32 vs_src_count, vs_src_pos;
 static bool vs_eof;
+
+u32 bgm_clock_ppm()
+{
+	return bgm_video && (bgm_playing || vs_playing) ? audio_get_rate_ppm() : 1000000;
+}
 
 static void _vs_seek(u64 frame)
 {
@@ -144,7 +155,7 @@ static void _vs_decode(u32 frames)
 
 static u64 _vs_played()
 {
-	return vs_playing ? (u64)(get_tmr_ms() - vs_started) * VS_RATE / 1000 : 0;
+	return vs_playing ? (u64)_bgm_elapsed(vs_started) * VS_RATE / 1000 : 0;
 }
 
 static void _vs_step_task(void *unused)
@@ -175,7 +186,7 @@ static void _vs_sync(u32 ms)
 {
 	if (vs_playing)
 	{
-		u32 at = vs_from + (get_tmr_ms() - vs_started);
+		u32 at = vs_from + _bgm_elapsed(vs_started);
 		u32 off = at > ms ? at - ms : ms - at;
 		if (off < BGM_DRIFT_MS && _vs_played() < vs_written)
 			return;
@@ -297,7 +308,7 @@ static void _bgm_halt()
 
 	if (bgm_playing)
 	{
-		u32 played = (u64)(get_tmr_ms() - bgm_started) * bgm_rate / 1000 * 4 % bgm_bytes;
+		u32 played = (u64)_bgm_elapsed(bgm_started) * bgm_rate / 1000 * 4 % bgm_bytes;
 		bgm_pos = (bgm_from + played) % bgm_bytes;
 		bgm_playing = false;
 	}
@@ -339,7 +350,7 @@ static void _bgm_play()
 	bgm_started = get_tmr_ms();
 
 	if (bgm_playing && bgm_from)
-		bgm_wrap_task = lv_task_create(_bgm_wrap, (u64)(rest / 4) * 1000 / bgm_rate, LV_TASK_PRIO_HIGH, NULL);
+		bgm_wrap_task = lv_task_create(_bgm_wrap, (u64)(rest / 4) * 1000 / bgm_rate * 1000000 / audio_get_rate_ppm(), LV_TASK_PRIO_HIGH, NULL);
 }
 
 static void _bgm_load_stop()
@@ -514,7 +525,7 @@ void bgm_video_sync(bool playing, u32 ms)
 	u32 want = (u64)ms * bgm_rate / 1000 * 4 % bgm_bytes;
 	if (bgm_playing)
 	{
-		u32 now = (bgm_from + (u64)(get_tmr_ms() - bgm_started) * bgm_rate / 1000 * 4) % bgm_bytes;
+		u32 now = (bgm_from + (u64)_bgm_elapsed(bgm_started) * bgm_rate / 1000 * 4) % bgm_bytes;
 		u32 off = now > want ? now - want : want - now;
 		off = MIN(off, bgm_bytes - off); // Either way around the loop.
 		if (off < bgm_rate * 4 / 1000 * BGM_DRIFT_MS)

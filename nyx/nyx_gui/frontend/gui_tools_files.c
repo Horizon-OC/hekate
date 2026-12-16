@@ -739,8 +739,19 @@ again:
 
 	if (fm_pb_remaining == 0 && fm_pb_pend == 0)
 	{
-		if (++fm_pb_tail < 4)
-			return;
+		// Silence follows the last samples through both halves, or they'd be cut off.
+		if (!fm_pb_stall_since)
+			fm_pb_stall_since = get_tmr_us();
+		if (fm_pb_ok && get_tmr_us() - fm_pb_stall_since < 2000000u)
+		{
+			if (!audio_stream_ready())
+				return;
+
+			memset(fm_pb_pcm, 0, fm_pb_chunk_frames * 2 * sizeof(s16));
+			audio_stream_put(fm_pb_pcm, fm_pb_chunk_frames);
+			if (++fm_pb_tail < 2)
+				return;
+		}
 
 		bool ok = fm_pb_ok;
 		_fm_pb_cleanup();
@@ -1131,7 +1142,7 @@ static lv_res_t _fm_vp_close(lv_obj_t *btn)
 	return LV_RES_INV;
 }
 
-static void _fm_vp_open_task(void *unused)
+static void _fm_vp_open(void)
 {
 	if (fm_vp.root)
 		return;
@@ -1309,7 +1320,7 @@ static lv_res_t _fm_entry_action(lv_obj_t *btn)
 		else if (_fm_is_text(fm.sel))
 			_fm_view_text();
 		else if (_fm_is_video(fm.sel))
-			lv_task_once(lv_task_create(_fm_vp_open_task, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL));
+			_fm_vp_open();
 
 		return LV_RES_OK;
 	}

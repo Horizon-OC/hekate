@@ -30,6 +30,8 @@ typedef struct _video_frame_t
 	uint32_t index; // Frame number in the file.
 } video_frame_t;
 
+// fps is in thousandths of a frame per second.
+
 // Returns the bytes read, or -1.
 typedef int (*video_read_t)(void *buf, uint64_t offset, uint32_t len);
 

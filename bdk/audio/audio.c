@@ -62,7 +62,7 @@
 #define ADMA_CFG_B_VAL          0x00400001u
 #define ADMA_CFG_C_VAL          0x00000300u
 #define ADMA_CH0_INDEX          0u                      /* ch index used for CFG_A top nibble */
-#define ADMA_HALF_BYTES         0x880u                  /* one ring half: 544 stereo frames, 128B multiple for HDA */
+#define ADMA_HALF_BYTES         (AUDIO_STREAM_HALF_FRAMES * 4u) /* ~185ms */
 #define ADMA_START_TIMEOUT_US   1000u
 #define ADMA_DONE_TIMEOUT_US    100000u
 
@@ -70,6 +70,8 @@
 
 #define RST_RATE_HZ     23437u
 #define PLLA_OUT0_HZ    120000000u
+#define PLLA_MISC2      0x5D8
+#define PLLA_MISC2_EN_SDM  BIT(26)
 #define AUD_MCLK_HZ     24000000u
 #define PLLA_BASE_VAL   (BIT(30) | (0u << 20) | (50u << 8) | 2u)
 #define PLLA_OUT_VAL    ((14u << 8) | BIT(1) | BIT(0))
@@ -153,8 +155,49 @@ static bool _wait_soft_reset(u32 addr)
     return !(APE(addr) & BIT(0));
 }
 
+static u32 _plla_vco = 0;
+
+/* exact clock divider for common audio clock rates */
+static u32 _plla_set_family(u32 sample_rate)
+{
+    // 11.025, 22.05, 44.1 and 88.2kHz
+    bool standard_audio = !(sample_rate % 11025u);
+    u32 vco_hz    = is_44k1_family ? 705600000u : 768000000u; // 19.2MHz * 36.75, * 40.
+    u32 divn      = is_44k1_family ? 36u : 40u;
+    u32 divm      = 2u;
+    u32 pll_base  = (divn << 8) | divm;
+
+    if (vco_hz == _plla_vco)
+        return vco_hz;
+
+    CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) &= ~BIT(30);
+    usleep(2);
+    CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) = pll_base;
+    if (standard_audio) {
+        // 36 + 1/2 + 2048 / 8192.
+        u32 sdm_din = 2048u;
+        CLOCK(CLK_RST_CONTROLLER_PLLA_MISC1) = (CLOCK(CLK_RST_CONTROLLER_PLLA_MISC1) & ~0xFFFFu) | sdm_din;
+        CLOCK(PLLA_MISC2) |= PLLA_MISC2_EN_SDM;
+    } else {
+        CLOCK(PLLA_MISC2) &= ~PLLA_MISC2_EN_SDM;
+    }
+    usleep(2);
+    CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) = pll_base | BIT(30);
+
+    for (u32 i = 0; i < 100; i++) {
+        if (CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) & BIT(27)) // Locked.
+            break;
+        usleep(10);
+    }
+    usleep(300);
+
+    _plla_vco = vco_hz;
+    return vco_hz;
+}
+
 static void _audio_clocks_setup(void)
 {
+    _plla_vco = 0;
     CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) &= ~BIT(30);
     CLOCK(CLK_RST_CONTROLLER_PLLA_MISC) &= ~PLLA_BASE_IDDQ;
     usleep(5);
@@ -409,12 +452,13 @@ static bool _ape_wait_bit0(u32 addr, bool want_set, u32 timeout_us) {
     return true;
 }
 
-#define ADMA_HALF_SAMPLES   (ADMA_HALF_BYTES / 2u) /* s16 per half (1070) */
+#define ADMA_HALF_SAMPLES   (ADMA_HALF_BYTES / 2u) /* s16 per half */
 
 static s16 _adma_ring[2u * ADMA_HALF_SAMPLES] __attribute__((aligned(128)));
 
 static const audio_ext_t *_ext = NULL;
 static u32 _rate = 48000;
+static u32 _rate_ppm = 1000000;
 static const void *_bgm_src = NULL;
 static u32 _bgm_len = 0;
 static bool _stream_running = false;
@@ -858,21 +902,38 @@ void audio_set_sample_rate(u32 rate)
     CLOCK(CLK_RST_CONTROLLER_RST_DEV_V_CLR) = BIT(CLK_V_EXTPERIPH1);
     (void)CLOCK(CLK_RST_CONTROLLER_RST_DEV_V_SET);
 
-    /* I2S BCLK = rate * 64 from PLLA_OUT0 (120MHz). */
     u32 bclk = rate * 64u;
-    u32 bdiv = PLLA_OUT0_HZ / bclk;
-    if (bdiv < 2)
-        bdiv = 2;
-    u32 bn = (bdiv - 1) * 2;
-    if (bn > 0xFFu)
-        bn = 0xFFu;
+    u64 best_err = ~0ull;
+    u32 out_div = 16, i2s_div = 80;
+    CLOCK(CLK_RST_CONTROLLER_PLLA_OUT) = PLLA_OUT0_CLKEN;
+    u64 target = (u64)_plla_set_family(rate) * 4u;
+
+    for (u32 o = 14; o <= 40; o++) {
+        u32 i = (u32)((target / ((u64)o * bclk) + 1u) & ~1ull);
+        i = MIN(MAX(i, 4u), 256u);
+        u64 got = (u64)o * i * bclk;
+        u64 err = got > target ? got - target : target - got;
+        /* Compared as a fraction of the product. */
+        if (best_err == ~0ull || err * out_div * i2s_div < best_err * o * i) {
+            best_err = err;
+            out_div = o;
+            i2s_div = i;
+        }
+    }
+    u32 bn = i2s_div - 2u;
+
+    CLOCK(CLK_RST_CONTROLLER_PLLA_OUT) = ((out_div - 2u) << 8) | PLLA_OUT0_CLKEN;
+    usleep(2);
+    CLOCK(CLK_RST_CONTROLLER_PLLA_OUT) = ((out_div - 2u) << 8) | PLLA_OUT0_CLKEN | PLLA_OUT0_RSTN_CLR;
+    usleep(2);
 
     /* Reinit I2S1 at the requested BCLK */
     _i2s_port_setup(&kI2sPorts[0], (0u << 29) | I2S1_MASTER_CLKEN | bn);
 
     /* Lock codec sysclk to actual BCLK  */
-    u32 bclk_actual = (PLLA_OUT0_HZ * 2u) / (bn + 2u);
+    u32 bclk_actual = (u32)(target / (out_div * i2s_div));
     u32 sysclk = bclk_actual * 4u;
+    _rate_ppm = (u32)(target * 1000000u / ((u64)out_div * i2s_div * bclk));
     _codec_set_pll_from_bclk(bclk_actual, sysclk);
 
     /* sysclk = 256*fs, 64fs BCLK, 16-bit I2S1. */
@@ -914,6 +975,11 @@ static bool _bgm_begin(void)
     }
 
     return _stream_begin(src, len, 1u);
+}
+
+u32 audio_get_rate_ppm(void)
+{
+    return _ext ? 1000000u : _rate_ppm;
 }
 
 bool audio_bgm_start(const s16 *pcm, u32 bytes, u32 sample_rate) {

@@ -44,6 +44,8 @@ void bgm_video_sync(bool playing, u32 ms);
 void bgm_video_stop();
 
 // While the player owns the audio, music stays off and its volume applies.
+// Speed of the clock a video with sound has to run at, 1000000 = real time.
+u32 bgm_clock_ppm();
 void bgm_player(bool on);
 u32  bgm_player_volume();
 void bgm_player_set_volume(u32 pct);
