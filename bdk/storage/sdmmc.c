@@ -281,8 +281,7 @@ int sdmmc_storage_end(sdmmc_storage_t *storage)
 {
 	DPRINTF("[SDMMC%d] end\n", storage->sdmmc->id);
 
-	// mitigate issue with ccplex sdmmc.
-	// who knows why this happens
+	// Power off even if CMD0 fails, so we can always reinit SD
 	int res = _sdmmc_storage_go_idle_state(storage);
 
 	sdmmc_end(storage->sdmmc);
@@ -394,20 +393,33 @@ out:
 	return 0;
 }
 
+#ifdef __aarch64__
+// DMA destinations must not share a cache line with anything else.
+#define SDMMC_READ_BUF_ALIGN 64
+#else
+#define SDMMC_READ_BUF_ALIGN SDMMC_ADMA_ADDR_ALIGN
+#endif
+
 int sdmmc_storage_read(sdmmc_storage_t *storage, u32 sector, u32 num_sectors, void *buf)
 {
 	// Ensure that SDMMC has access to buffer and it's SDMMC DMA aligned.
-	if (mc_client_has_access(buf) && !((u32)buf % SDMMC_ADMA_ADDR_ALIGN))
+	if (mc_client_has_access(buf) && !((u32)buf % SDMMC_READ_BUF_ALIGN))
 		return _sdmmc_storage_readwrite(storage, sector, num_sectors, buf, 0);
 
-	if (num_sectors > (SDMMC_ALT_DMA_BUF_SZ / SDMMC_DAT_BLOCKSIZE))
-		return 1;
-
+	u8 *bbuf = (u8 *)buf;
 	u8 *tmp_buf = (u8 *)SDMMC_ALT_DMA_BUFFER;
-	if (_sdmmc_storage_readwrite(storage, sector, num_sectors, tmp_buf, 0))
-		return 1;
+	while (num_sectors)
+	{
+		u32 num = MIN(num_sectors, SDMMC_ALT_DMA_BUF_SZ / SDMMC_DAT_BLOCKSIZE);
+		if (_sdmmc_storage_readwrite(storage, sector, num, tmp_buf, 0))
+			return 1;
 
-	memcpy(buf, tmp_buf, SDMMC_DAT_BLOCKSIZE * num_sectors);
+		memcpy(bbuf, tmp_buf, SDMMC_DAT_BLOCKSIZE * num);
+
+		bbuf += SDMMC_DAT_BLOCKSIZE * num;
+		sector += num;
+		num_sectors -= num;
+	}
 
 	return 0;
 }
@@ -2015,6 +2027,9 @@ static bool _sd_storage_get_bus_uhs_support(u32 bus_width, u32 type)
 
 void sdmmc_storage_init_wait_sd()
 {
+	if (!sd_power_cycle_time_start)
+		sd_power_cycle_time_start = get_tmr_ms();
+
 	// T210/T210B01 WAR: Wait exactly 239ms for IO and Controller power to discharge.
 	u32 sd_poweroff_time = (u32)get_tmr_ms() - sd_power_cycle_time_start;
 	if (sd_poweroff_time < 239)

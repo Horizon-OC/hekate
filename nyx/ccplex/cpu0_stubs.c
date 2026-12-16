@@ -26,6 +26,12 @@ void cpu0_dcache_clean(u32 start, u32 len) {
     clean_range(start, len);
 }
 
+void cpu0_dcache_inval(u32 start, u32 len) {
+    for (unsigned long a = start; a < (unsigned long)start + len; a += 64)
+        __asm__ volatile("dc ivac, %0" :: "r"(a) : "memory");
+    dsb();
+}
+
 void bpmp_mmu_maintenance(u32 op, bool force)
 {
     (void)op;

@@ -1107,6 +1107,11 @@ static int _sdmmc_update_sdma(sdmmc_t *sdmmc)
 	return 1;
 }
 
+#ifdef __aarch64__
+void cpu0_dcache_inval(u32 start, u32 len);
+static u8 _sdmmc_bounce_buf[4096] __attribute__((aligned(64)));
+#endif
+
 static int _sdmmc_execute_cmd_inner(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_t *request, u32 *blkcnt_out)
 {
 	bool has_req_or_check_busy = request || cmd->check_busy;
@@ -1173,7 +1178,12 @@ static int _sdmmc_execute_cmd_inner(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_
 		if (request)
 		{
 			// Invalidate cache after transfer.
+#ifdef __aarch64__
+			if (!request->is_write)
+				cpu0_dcache_inval((u32)request->buf, blkcnt * request->blksize);
+#else
 			bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
+#endif
 
 			if (blkcnt_out)
 				*blkcnt_out = blkcnt;
@@ -1491,6 +1501,24 @@ void sdmmc_init_cmd(sdmmc_cmd_t *cmdbuf, u16 cmd, u32 arg, u32 rsp_type, u32 che
 
 int sdmmc_execute_cmd(sdmmc_t *sdmmc, sdmmc_cmd_t *cmd, sdmmc_req_t *request, u32 *blkcnt_out)
 {
+#ifdef __aarch64__
+	if (request && !request->is_write && request->buf != _sdmmc_bounce_buf)
+	{
+		u32 size = request->blksize * request->num_sectors;
+		if ((((u32)request->buf | size) & 63) && size <= sizeof(_sdmmc_bounce_buf))
+		{
+			sdmmc_req_t bounce = *request;
+			bounce.buf = _sdmmc_bounce_buf;
+
+			int res = sdmmc_execute_cmd(sdmmc, cmd, &bounce, blkcnt_out);
+			if (!res)
+				memcpy(request->buf, _sdmmc_bounce_buf, size);
+
+			return res;
+		}
+	}
+#endif
+
 	if (!sdmmc->card_clock_enabled)
 		return 1;
 

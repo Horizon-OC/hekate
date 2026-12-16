@@ -193,7 +193,6 @@ int sd_initialize(bool power_cycle)
 		sdmmc_storage_end(&sd_storage);
 
 	int res = sd_init_retry(false);
-	bool same_speed_retried = false;
 
 	while (true)
 	{
@@ -210,12 +209,7 @@ int sd_initialize(bool power_cycle)
 
 			if (sd_mode == SD_INIT_FAIL)
 				break;
-			else if (!same_speed_retried) {
-				// one init fail doesnt mean that the speed is wrong
-				same_speed_retried = true;
-				sdmmc_storage_end(&sd_storage);
-				res = sd_init_retry(false);
-			} else
+			else
 				res = sd_init_retry(true);
 		}
 	}

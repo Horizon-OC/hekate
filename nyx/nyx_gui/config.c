@@ -43,9 +43,6 @@ void set_default_configuration()
 	h_cfg.rcm_patched = fuse_check_patched_rcm();
 	h_cfg.autorcm_enabled = false;
 	h_cfg.emummc_force_disable = false;
-
-	// hekate powered the SD off just before starting Nyx.
-	sd_power_cycle_time_start = get_tmr_ms();
 }
 
 void set_nyx_default_configuration()
