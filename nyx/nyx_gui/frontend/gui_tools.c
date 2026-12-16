@@ -21,6 +21,7 @@
 
 #include "gui.h"
 #include "gui_wallpaper.h"
+#include "gui_bgm.h"
 #include "../wifi/wifi.h"
 #include "gui_tools.h"
 #include "gui_tools_partition_manager.h"
@@ -215,7 +216,9 @@ static lv_res_t _create_mbox_hid(usb_ctxt_t *usbs)
 	wifi_stop();
 	gui_bt_pair_shutdown();
 	gui_tv_shutdown();
+	bgm_suspend(true);
 	usb_device_gadget_hid(usbs);
+	bgm_suspend(false);
 	gui_tv_resume_detection();
 
 	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
@@ -316,9 +319,11 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 	// Dim backlight after restoring the console display.
 	display_backlight_brightness(20, 1000);
 
+	bgm_suspend(true);
 	gui_wallpaper_sd_block(true);
 	usb_device_gadget_ums(usbs);
 	gui_wallpaper_sd_block(false);
+	bgm_suspend(false);
 	gui_tv_resume_detection();
 
 	// Restore backlight.

@@ -53,6 +53,8 @@ void bgm_player_set_volume(u32 pct);
 void bgm_pause();
 void bgm_resume();
 void bgm_hold(bool hold); // For output changes, on top of pause.
+// For menus that need the audio out of the way. Nests, pair every true with a false.
+void bgm_suspend(bool suspend);
 
 lv_res_t bgm_volume_dialog(lv_obj_t *btn);
 

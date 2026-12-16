@@ -162,8 +162,8 @@ static u32 _plla_set_family(u32 sample_rate)
 {
     // 11.025, 22.05, 44.1 and 88.2kHz
     bool standard_audio = !(sample_rate % 11025u);
-    u32 vco_hz    = is_44k1_family ? 705600000u : 768000000u; // 19.2MHz * 36.75, * 40.
-    u32 divn      = is_44k1_family ? 36u : 40u;
+    u32 vco_hz    = standard_audio ? 705600000u : 768000000u; // 19.2MHz * 36.75, * 40.
+    u32 divn      = standard_audio ? 36u : 40u;
     u32 divm      = 2u;
     u32 pll_base  = (divn << 8) | divm;
 

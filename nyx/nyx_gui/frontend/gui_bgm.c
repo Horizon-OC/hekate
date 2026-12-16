@@ -40,6 +40,7 @@ static u32 bgm_bytes = 0;
 static u32 bgm_rate = 0;
 static bool bgm_paused = false;
 static bool bgm_held = false;
+static u32 bgm_suspends = 0;
 static u32 bgm_pos = 0;     // Where to go on from.
 static u32 bgm_from = 0;    // Where the current output started,
 static u32 bgm_started = 0; // and when.
@@ -198,7 +199,8 @@ static void _vs_sync(u32 ms)
 		return;
 
 	// Start a little ahead, so there is time to seek and decode.
-	if (!vs_filling || ms > vs_from + BGM_DRIFT_MS)
+	// The clock can also go back, when the picture gives up on catching up.
+	if (!vs_filling || ms > vs_from + BGM_DRIFT_MS || vs_from > ms + VS_START_MS)
 	{
 		vs_from = ms + VS_START_MS;
 		vs_written = 0;
@@ -335,7 +337,7 @@ static void _bgm_wrap(void *unused)
 
 static void _bgm_play()
 {
-	if (!bgm_bytes || bgm_paused || bgm_held || (bgm_video && !bgm_video_run))
+	if (!bgm_bytes || bgm_paused || bgm_held || bgm_suspends || (bgm_video && !bgm_video_run))
 		return;
 
 	audio_set_digital_volume(_bgm_volume());
@@ -377,7 +379,7 @@ static void _bgm_load_stop()
 
 static void _bgm_load_step(void *params)
 {
-	if (bgm_paused)
+	if (bgm_paused || bgm_suspends)
 		return;
 
 	u32 total = load_frames * 4;
@@ -510,7 +512,7 @@ void bgm_video_sync(bool playing, u32 ms)
 		return;
 	}
 
-	if (bgm_paused || bgm_held)
+	if (bgm_paused || bgm_held || bgm_suspends)
 		return;
 
 	if (vs_task)
@@ -664,6 +666,17 @@ void bgm_hold(bool hold)
 	if (hold)
 		_bgm_halt();
 	else
+		_bgm_play();
+}
+
+void bgm_suspend(bool suspend)
+{
+	if (suspend)
+	{
+		if (!bgm_suspends++)
+			_bgm_halt();
+	}
+	else if (bgm_suspends && !--bgm_suspends)
 		_bgm_play();
 }
 

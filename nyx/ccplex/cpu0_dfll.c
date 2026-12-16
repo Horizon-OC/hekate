@@ -32,6 +32,8 @@
 #define CALIBRATE_MS     (5 * 60 * 1000)
 #define CALIBRATE_DELTA  200 /* 2 C, in 0.01 C. */
 #define TRIP_HYSTERESIS  2
+#define CALIBRATE_FREQ_DELTA_KHZ 20000
+#define CALIBRATE_VMAX_MARGIN_UV 10000
 
 #define DFLL(off)              (*(vu32 *)(0x70110000 + (off)))
 
@@ -596,6 +598,17 @@ static u32 _thermal_index(int centi) {
 	return idx;
 }
 
+static bool _off_target(void) {
+	int delta_khz = (int)(clock_get_dev_freq(CLK_PTO_CCLK_G_DIV2) * 2) - (int)target_khz;
+	if (delta_khz <= CALIBRATE_FREQ_DELTA_KHZ && delta_khz >= -CALIBRATE_FREQ_DELTA_KHZ)
+		return false;
+
+	u32 max_output = (DFLL(DFLL_OUTPUT_CFG) >> 16) & 0x3F;
+	u32 vmax_uv = chip.rail_offset_uv + _lut_code(max_output) * chip.rail_step_uv;
+
+	return _rail_uv() <= vmax_uv - CALIBRATE_VMAX_MARGIN_UV;
+}
+
 void cpu0_dfll_tick(void) {
 	if (!dfll_active)
 		return;
@@ -615,7 +628,7 @@ void cpu0_dfll_tick(void) {
 	}
 
 	int delta = temp && calibrated_temp ? temp - calibrated_temp : 0;
-	if (delta >= CALIBRATE_DELTA || delta <= -CALIBRATE_DELTA || get_tmr_ms() - calibrated_ms >= CALIBRATE_MS)
+	if (delta >= CALIBRATE_DELTA || delta <= -CALIBRATE_DELTA || get_tmr_ms() - calibrated_ms >= CALIBRATE_MS || _off_target())
 		_recalibrate();
 }
 
