@@ -67,6 +67,7 @@ typedef struct _nyx_config
 	u32 jc_force_right;
 	u32 cpu_clock;     // MHz.
 	u32 bgm_volume;    // 0 - 100 %.
+	u32 bgm_force;     // Music plays over videos that have sound.
 	char bgm_path[256]; // Looped WAV file. Empty for none.
 	char wallpaper_path[256]; // Video file. Empty for none.
 } nyx_config;

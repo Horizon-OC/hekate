@@ -37,16 +37,19 @@ bool bgm_is_current(const char *path);
 void bgm_remove();
 
 void bgm_boot_start();
+bool bgm_forced(); // The music takes the place of any video's sound.
 
 // A wallpaper with sound takes the place of the music.
 bool bgm_video_start(u32 rate, u32 length_ms);
 void bgm_video_sync(bool playing, u32 ms);
 void bgm_video_stop();
+bool bgm_clock_is_video();
 
 // While the player owns the audio, music stays off and its volume applies.
 // Speed of the clock a video with sound has to run at, 1000000 = real time.
 u32 bgm_clock_ppm();
 void bgm_player(bool on);
+void bgm_player_no_audio(); // Plays the music, for a video without sound.
 u32  bgm_player_volume();
 void bgm_player_set_volume(u32 pct);
 

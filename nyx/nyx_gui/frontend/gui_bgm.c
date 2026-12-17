@@ -100,6 +100,16 @@ static s16 vs_src[BGM_VIDEO_CHUNK * 2];
 static u32 vs_src_count, vs_src_pos;
 static bool vs_eof;
 
+bool bgm_forced()
+{
+	return n_cfg.bgm_force && n_cfg.bgm_path[0];
+}
+
+bool bgm_clock_is_video()
+{
+	return bgm_video;
+}
+
 u32 bgm_clock_ppm()
 {
 	return bgm_video && (bgm_playing || vs_playing) ? audio_get_rate_ppm() : 1000000;
@@ -570,6 +580,14 @@ void bgm_player(bool on)
 	bgm_player_on = on;
 }
 
+static const char *_bgm_load_start(const char *path);
+
+void bgm_player_no_audio()
+{
+	if (bgm_player_on && !bgm_video && n_cfg.bgm_path[0])
+		_bgm_load_start(n_cfg.bgm_path);
+}
+
 u32 bgm_player_volume()
 {
 	return bgm_player_vol;
@@ -690,6 +708,9 @@ const char *bgm_set(const char *path)
 	strcpy(n_cfg.bgm_path, path);
 	create_nyx_config_entry(false);
 
+	if (bgm_video && bgm_forced())
+		wallpaper_audio_update();
+
 	return NULL;
 }
 
@@ -709,6 +730,9 @@ void bgm_remove()
 	}
 	n_cfg.bgm_path[0] = 0;
 	create_nyx_config_entry(false);
+
+	if (n_cfg.bgm_force)
+		wallpaper_audio_update();
 }
 
 void bgm_boot_start()
@@ -730,6 +754,16 @@ static lv_res_t _bgm_slider_action(lv_obj_t *slider)
 	if (bgm_bytes || vs_playing)
 		audio_set_digital_volume(_bgm_volume());
 	_bgm_update_vol_label();
+
+	return LV_RES_OK;
+}
+
+static lv_res_t _bgm_force_action(lv_obj_t *btn)
+{
+	n_cfg.bgm_force = !n_cfg.bgm_force;
+	lv_label_set_text(lv_obj_get_child(btn, NULL),
+		n_cfg.bgm_force ? "Force Background Music: #00FFC9 ON#" : "Force Background Music: OFF");
+	wallpaper_audio_update();
 
 	return LV_RES_OK;
 }
@@ -770,6 +804,13 @@ lv_res_t bgm_volume_dialog(lv_obj_t *btn)
 	lv_slider_set_range(slider, 0, 100);
 	lv_slider_set_value(slider, n_cfg.bgm_volume);
 	lv_slider_set_action(slider, _bgm_slider_action);
+
+	lv_obj_t *force_btn = lv_btn_create(mbox, NULL);
+	lv_btn_set_fit(force_btn, true, true);
+	lv_obj_t *force_lbl = lv_label_create(force_btn, NULL);
+	lv_label_set_recolor(force_lbl, true);
+	lv_label_set_text(force_lbl, n_cfg.bgm_force ? "Force Background Music: #00FFC9 ON#" : "Force Background Music: OFF");
+	lv_btn_set_action(force_btn, LV_BTN_ACTION_CLICK, _bgm_force_action);
 
 	lv_mbox_add_btns(mbox, mbox_btn_map, _bgm_dialog_action);
 

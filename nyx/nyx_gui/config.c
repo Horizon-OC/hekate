@@ -61,6 +61,7 @@ void set_nyx_default_configuration()
 	n_cfg.jc_force_right = 0;
 	n_cfg.cpu_clock      = 1020;
 	n_cfg.bgm_volume     = 50;
+	n_cfg.bgm_force      = 0;
 	n_cfg.bgm_path[0]    = 0;
 	n_cfg.wallpaper_path[0] = 0;
 }
@@ -269,6 +270,10 @@ int create_nyx_config_entry(bool force_unmount)
 
 	f_puts("\nbgmvolume=", &fp);
 	itoa(n_cfg.bgm_volume, lbuf, 10);
+	f_puts(lbuf, &fp);
+
+	f_puts("\nbgmforce=", &fp);
+	itoa(n_cfg.bgm_force, lbuf, 10);
 	f_puts(lbuf, &fp);
 
 	if (n_cfg.bgm_path[0])

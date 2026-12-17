@@ -554,7 +554,7 @@ static void _video_init()
 	_show((u8 *)wp_rgb[0]);
 
 	u32 rate, length_ms;
-	if (!video_audio_open(fps, &rate, &length_ms))
+	if (!bgm_forced() && !video_audio_open(fps, &rate, &length_ms))
 		bgm_video_start(rate, length_ms);
 
 	start_ms = _clock_ms();
@@ -640,8 +640,8 @@ bool gui_player_open(const char *path)
 	player_frames = video_frames();
 
 	u32 rate, length_ms;
-	if (!video_audio_open(fps, &rate, &length_ms))
-		bgm_video_start(rate, length_ms);
+	if (bgm_forced() || video_audio_open(fps, &rate, &length_ms) || !bgm_video_start(rate, length_ms))
+		bgm_player_no_audio();
 
 	start_ms = _clock_ms();
 	anim_task = lv_task_create(_video_anim, 5, LV_TASK_PRIO_MID, NULL);
@@ -690,6 +690,26 @@ u32 gui_player_position(void)
 u32 gui_player_length(void)
 {
 	return fps ? (u64)player_frames * 1000000 / fps : 0;
+}
+
+// Switches between the wallpaper's sound and the music.
+void wallpaper_audio_update()
+{
+	if (player || !anim_task)
+		return;
+
+	if (bgm_forced()) {
+		bgm_video_stop();
+		return;
+	}
+
+	u32 rate, length_ms;
+	if (bgm_clock_is_video() || video_audio_open(fps, &rate, &length_ms))
+		return;
+
+	bgm_player(false);
+	if (!bgm_video_start(rate, length_ms))
+		bgm_boot_start();
 }
 
 void wallpaper_init()

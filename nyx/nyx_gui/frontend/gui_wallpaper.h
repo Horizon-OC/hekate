@@ -18,6 +18,7 @@
 #define _GUI_WALLPAPER_H_
 
 void wallpaper_init();
+void wallpaper_audio_update();
 
 bool wallpaper_active();
 

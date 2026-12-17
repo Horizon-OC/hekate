@@ -269,6 +269,8 @@ skip_main_cfg_parse:
 					n_cfg.cpu_clock      = atoi(kv->val);
 				else if (!strcmp("bgmvolume",    kv->key))
 					n_cfg.bgm_volume     = MIN(atoi(kv->val), 100);
+				else if (!strcmp("bgmforce",     kv->key))
+					n_cfg.bgm_force      = atoi(kv->val) == 1;
 				else if (!strcmp("bgm",          kv->key) && strlen(kv->val) < sizeof(n_cfg.bgm_path))
 					strcpy(n_cfg.bgm_path, kv->val);
 				else if (!strcmp("wallpaper",    kv->key) && strlen(kv->val) < sizeof(n_cfg.wallpaper_path))
