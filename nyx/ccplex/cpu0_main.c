@@ -77,6 +77,7 @@ static void _mmu_on(void)
 
 void nyx_cpu0_main(void);
 void hw_display_external_end(void);
+void gui_gpu_ui_shutdown(void);
 
 static void _publish(void)
 {
@@ -96,6 +97,7 @@ void nyx_cpu0_request(u32 req, u32 arg)
 
     nvdec_end();
     hw_display_external_end();
+    gui_gpu_ui_shutdown();
     cpu0_dfll_disable();
     hw_deinit_devices();
 

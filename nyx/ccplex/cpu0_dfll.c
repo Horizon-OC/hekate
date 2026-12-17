@@ -519,7 +519,21 @@ static u32 _estimate_dvco_min(void) {
 	return (khz + DFLL_STEP_KHZ - 1) / DFLL_STEP_KHZ * DFLL_STEP_KHZ;
 }
 
-/* What the regulator is set to. The DFLL writes Erista's DVS register. */
+void cpu0_dfll_i2c_hold(bool hold) {
+	if (!dfll_active)
+		return;
+
+	if (hold) {
+		DFLL(DFLL_OUTPUT_CFG) &= ~OUTPUT_CFG_I2C_ENABLE;
+		_flush();
+		for (u32 i = 0; i < 500 && (DFLL(DFLL_I2C_STATUS) & I2C_STATUS_PENDING); i++)
+			usleep(2);
+	} else {
+		DFLL(DFLL_OUTPUT_CFG) |= OUTPUT_CFG_I2C_ENABLE;
+		_flush();
+	}
+}
+
 static u32 _rail_uv(void) {
 	if (hw_get_chip_id() == GP_HIDREV_MAJOR_T210) {
 		u32 reg  = dfll_active ? MAX77621_REG_VOUT_DVS : MAX77621_REG_VOUT;

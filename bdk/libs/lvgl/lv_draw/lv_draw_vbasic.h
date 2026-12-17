@@ -79,6 +79,23 @@ void lv_vmap(const lv_area_t * cords_p, const lv_area_t * mask_p,
 
 void lv_vmap_set_punch(const void * map_p);
 
+/* A renderer that takes over from the software one while it is set.
+ * opa is already clamped, and the VDB's contents are not valid. */
+typedef struct {
+    void (*px)(lv_coord_t x, lv_coord_t y, const lv_area_t * mask, lv_color_t color, lv_opa_t opa);
+    void (*fill)(const lv_area_t * coords, const lv_area_t * mask, lv_color_t color, lv_opa_t opa);
+    void (*letter)(const lv_point_t * pos, const lv_area_t * mask, const lv_font_t * font, uint32_t letter,
+                   lv_color_t color, lv_opa_t opa);
+    void (*map)(const lv_area_t * coords, const lv_area_t * mask, const uint8_t * map, lv_opa_t opa,
+                uint32_t chroma_key, uint32_t alpha_byte, lv_color_t recolor, lv_opa_t recolor_opa, uint32_t punch);
+    /* Replaces w pixels of a row. NULL clears them. */
+    void (*store)(lv_coord_t x, lv_coord_t y, lv_coord_t w, const lv_color_t * src);
+    /* Makes the VDB's contents valid in area, which must be inside of it. */
+    void (*read)(const lv_area_t * area);
+} lv_draw_hw_t;
+
+extern const lv_draw_hw_t * lv_draw_hw;
+
 /**********************
  *      MACROS
  **********************/

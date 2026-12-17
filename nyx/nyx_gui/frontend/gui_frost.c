@@ -22,8 +22,10 @@
 #include <bdk.h>
 #include <libs/lvgl/lvgl.h>
 #include <libs/lvgl/lv_core/lv_vdb.h>
+#include <libs/lvgl/lv_draw/lv_draw_vbasic.h>
 
 #include "gui_frost.h"
+#include "gui_gpu.h"
 
 /*
  * Frosted glass. VIC draws the blurred wallpaper itself, under the UI: the CPU
@@ -319,6 +321,9 @@ static bool _content_capture(const lv_area_t *coords, lv_vdb_t *vdb, ct_slot_t *
 	s32 sw = (w + FS_SCALE - 1) / FS_SCALE, sh = (h + FS_SCALE - 1) / FS_SCALE;
 	lv_coord_t vw = lv_area_get_width(&vdb->area);
 
+	if (lv_draw_hw)
+		lv_draw_hw->read(&a);
+
 	static const u8 pick[8] = { 3, 3, 3, 3, 7, 7, 7, 7 };
 	static const u8 amask[16] = { 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF };
 	uint8x8_t idx = vld1_u8(pick);
@@ -406,7 +411,12 @@ static void _fill_hole(const lv_area_t *coords, const lv_area_t *mask, uint16_t 
 	{
 		lv_coord_t xs, xe;
 		_span(coords, radius, y, &area, &xs, &xe);
-		if (xe >= xs)
+		if (xe < xs)
+			continue;
+
+		if (lv_draw_hw)
+			lv_draw_hw->store(xs, y, xe - xs + 1, NULL);
+		else
 			memset(vdb->buf + (u32)(y - vdb->area.y1) * vw + (xs - vdb->area.x1), 0, (xe - xs + 1) * sizeof(lv_color_t));
 	}
 }
@@ -446,7 +456,14 @@ static void _draw_slot(const ct_slot_t *slot, const lv_area_t *coords, const lv_
 		_prep(sp_c, slot->px + c0 * sw, slot->px + c1 * sw, cy, sw, mc, mc + 4 * groups_c);
 		_up(up_c, sp_c, mc, groups_c);
 
-		_store_straight(vdb->buf + (u32)(y - vdb->area.y1) * vw + (xs - vdb->area.x1), up_c + skip_c, xe - xs + 1);
+		if (lv_draw_hw)
+		{
+			static lv_color_t row[1280];
+			_store_straight(row, up_c + skip_c, xe - xs + 1);
+			lv_draw_hw->store(xs, y, xe - xs + 1, row);
+		}
+		else
+			_store_straight(vdb->buf + (u32)(y - vdb->area.y1) * vw + (xs - vdb->area.x1), up_c + skip_c, xe - xs + 1);
 	}
 }
 
@@ -822,7 +839,16 @@ u32 gui_frost_backdrop(u32 frame, u32 *width, u32 *height)
 
 	if (frame != fs_done_frame || key != fs_done_key)
 	{
-		fs_done_addr = _vic_render(frame, &fs_done_w, &fs_done_h);
+		// Buttons and panels on the GPU. VIC does the whole screen, or everything without a GPU.
+		if (!fs_covered && gui_gpu_ui_frost(frame, WP_BACKDROP_ADDR, fs_rects, fs_coords, fs_radius,
+			fs_rect_count, fs_strength))
+		{
+			fs_done_addr = WP_BACKDROP_ADDR;
+			fs_done_w = 1280;
+			fs_done_h = 720;
+		}
+		else
+			fs_done_addr = _vic_render(frame, &fs_done_w, &fs_done_h);
 
 		if (!fs_done_addr)
 		{

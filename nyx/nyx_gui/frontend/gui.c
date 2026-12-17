@@ -25,6 +25,7 @@
 #include <power/max77620.h>
 
 #include "gui.h"
+#include "gui_gpu.h"
 #include "gui_emummc_tools.h"
 #include "gui_tools.h"
 #include "gui_tools_files.h"
@@ -582,6 +583,59 @@ static void _disp_fb_sync(void)
 	fb_direct = 0;
 }
 
+// Puts a 1280x720 XRGB frame on screen for a while, then gives it back to LVGL.
+void gui_show_frame(const u32 *frame, u32 ms)
+{
+	if (!disp_init_done)
+		return;
+
+	vic_wait_idle_poll(gui_bt_pair_poll);
+	fb_direct = 0;
+	memcpy((void *)NYX_FB2_ADDRESS, frame, NYX_FB_SZ);
+	cpu0_dcache_clean(NYX_FB2_ADDRESS, NYX_FB_SZ);
+	fb_next = NYX_FB2_ADDRESS;
+	_disp_compose();
+
+	msleep(ms);
+
+	lv_obj_invalidate(lv_scr_act());
+	lv_refr_now();
+}
+
+// Shows a 1280x720 XRGB frame from where it is. It has to stay valid until the next one.
+void gui_present_frame(u32 addr)
+{
+	if (!disp_init_done)
+		return;
+
+	vic_wait_idle_poll(gui_bt_pair_poll);
+	fb_direct = 0;
+	fb_next = addr;
+	fb_vic_src = 0;
+	_disp_compose();
+
+	// One frame per vblank.
+	u32 start = get_tmr_ms();
+	while ((tv_compose ? dpout_video_flip_pending() : _disp_panel_flip_pending()) &&
+		get_tmr_ms() - start < 40)
+		;
+}
+
+// Hands the screen back to LVGL. No presented frame is in use after this.
+void gui_present_end(void)
+{
+	if (!disp_init_done)
+		return;
+
+	vic_wait_idle();
+	fb_direct = 0;
+	fb_next = NYX_FB2_ADDRESS;
+	fb_vic_src = 0;
+	lv_obj_invalidate(lv_scr_act());
+	lv_refr_now();
+	vic_wait_idle();
+}
+
 static void _disp_fb_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const lv_color_t *color_p)
 {
 	/* A refresh can contain many small rectangles. Wait once before updating
@@ -591,7 +645,15 @@ static void _disp_fb_flush(int32_t x1, int32_t y1, int32_t x2, int32_t y2, const
 
 	bool full = !x1 && !y1 && x2 == 1279 && y2 == 719;
 
-	if (full && disp_init_done && !gui_tv_active()) {
+	if (gui_gpu_ui_active()) {
+		// It's copied to NYX_FB2 at the end of the refresh.
+		if (full)
+			fb_direct = 0;
+		else
+			_disp_fb_sync();
+		gui_gpu_ui_dirty(x1, y1, x2, y2);
+		fb_next = NYX_FB2_ADDRESS;
+	} else if (full && disp_init_done && !gui_tv_active()) {
 		cpu0_dcache_clean((u32)color_p, NYX_FB_SZ);
 		fb_direct = fb_next = (u32)color_p;
 	} else {
@@ -617,6 +679,12 @@ static void _disp_fb_present(uint32_t elapsed, uint32_t pixels)
 	(void)pixels;
 	if (!display_frame_dirty)
 		return;
+
+	if (gui_gpu_ui_active() && !gui_gpu_ui_present()) {
+		display_frame_dirty = false;
+		display_frame_ready = false;
+		return;
+	}
 
 	/* LVGL calls this once after all dirty rectangles have been flushed.
 	 * Rotating the full frame per rectangle stalls input and scrolling. */
@@ -1918,12 +1986,21 @@ static void _update_clocks(void *params)
 	cpu0_dfll_tick();
 
 	u32 cpu_khz = clock_get_dev_freq(CLK_PTO_CCLK_G_DIV2) * 2;
-	u32 emc_khz = clock_get_dev_freq(CLK_PTO_EMC);
+	u32 gpu_khz = gm20b_get_clock_khz();
 
-	char label[64];
-	s_printf(label, "CPU:  %d.%d MHz  %d mV\nRAM:  %d.%d MHz",
-		cpu_khz / 1000, (cpu_khz % 1000) / 100, cpu0_dfll_cpu_mv(),
-		emc_khz / 1000, (emc_khz % 1000) / 100);
+	u32 gpu_load = gm20b_get_load();
+	if (gui_gpu_ui_active())
+		gm20b_dvfs_update(tmp451_get_soc_temp(true));
+
+	char label[96];
+	s_printf(label, "CPU:  %d.%d MHz  %d mV\n",
+		cpu_khz / 1000, (cpu_khz % 1000) / 100, cpu0_dfll_cpu_mv());
+	if (gui_gpu_ui_active() && gpu_khz)
+		s_printf(label + strlen(label), "GPU:  %d.%d MHz  %d mV  %d.%d%%",
+			gpu_khz / 1000, (gpu_khz % 1000) / 100, gm20b_get_mv(),
+			gpu_load / 10, gpu_load % 10);
+	else
+		strcat(label, "GPU:  off (CPU rendering)");
 	lv_label_set_text(status_bar.clocks, label);
 	lv_obj_realign(status_bar.clocks);
 }
@@ -3132,6 +3209,7 @@ void nyx_load_and_run()
 	disp_drv.disp_flush = _disp_fb_flush;
 	lv_disp_drv_register(&disp_drv);
 	lv_refr_set_monitor_cb(_disp_fb_present);
+	gui_gpu_ui_start();
 
 	// Initialize Joy-Con.
 	if (!n_cfg.jc_disable)

@@ -2,6 +2,8 @@
 
 Hekate+ is a highly advanced bootloader.
 It contains:
+ - GPU support
+   - The GM20B GPU is fully initialized and configured, with deko3d running
  - DRAM train on mariko
  - File manager
  - Docked support

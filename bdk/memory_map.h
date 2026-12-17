@@ -55,11 +55,11 @@
 #define SMMU_HEAP_ADDR 0x92000000
 
 #define CPU0_IMG_BASE   0x84000000 // Text, data, BSS.
-#define CPU0_LOG_ADDR   0x84800000 // Text log
-#define CPU0_MBOX_ADDR  0x84801000 // Mailbox.
-#define CPU0_BT_ADDR    0x84802000 // Radio bring-up job for the BPMP.
-#define CPU0_STACK_TOP  0x84A00000
-#define CPU0_HEAP_ADDR  0x84C00000 // Up to SMMU_HEAP_ADDR.
+#define CPU0_LOG_ADDR   0x84C00000 // Text log
+#define CPU0_MBOX_ADDR  0x84C01000 // Mailbox.
+#define CPU0_BT_ADDR    0x84C02000 // Radio bring-up job for the BPMP.
+#define CPU0_STACK_TOP  0x84E00000
+#define CPU0_HEAP_ADDR  0x85000000 // Up to SMMU_HEAP_ADDR.
 
 // Virtual disk / Chainloader buffers.
 #define RAM_DISK_ADDR 0x95000000
@@ -145,6 +145,10 @@
 #define NYX_FB_ADDRESS   0xF6200000
 #define NYX_FB2_ADDRESS  0xF6600000
 #define  NYX_FB_SZ         0x384000 // 1280 x 720 x 4.
+
+// GM20B page tables, channels and buffers. Uncached. WiFi owns 0xFA000000 - 0xFA310000.
+#define GPU_MEM_ADDR 0xFA400000
+#define  GPU_MEM_SZ       SZ_64M // Up to 0xFE400000.
 
 // USB buffers.
 #define USBD_ADDR                 0xFEF00000

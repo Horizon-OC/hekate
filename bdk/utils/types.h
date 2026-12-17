@@ -26,7 +26,9 @@ typedef short s16;
 typedef short SHORT;
 typedef int s32;
 typedef int INT;
+#ifndef __cplusplus
 typedef int bool;
+#endif
 #ifdef __aarch64__
 typedef int LONG; // long is 8 bytes there, FatFs needs 4.
 #else
@@ -60,10 +62,12 @@ typedef unsigned long uptr;
 #endif
 
 /* Important */
+#ifndef __cplusplus
 #define false 0
 #define true  1
 
 #define NULL ((void *)0)
+#endif
 
 /* Misc */
 #define DISABLE 0

@@ -21,6 +21,9 @@
 
 #include <display/di.h>
 #include <display/vic.h>
+#include <gpu/gm20b.h>
+#include <gpu/gm20b_ce.h>
+#include <gpu/gm20b_gr.h>
 #include <input/als.h>
 #include <input/joycon.h>
 #include <input/touch.h>

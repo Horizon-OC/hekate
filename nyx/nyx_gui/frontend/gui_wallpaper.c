@@ -429,7 +429,6 @@ void gui_wallpaper_sd_block(bool block)
 {
 	sd_blocks += block ? 1 : -1;
 
-	// Whatever had the card leaves it deinitialized, and playback waits for it.
 	if (!sd_blocks && streaming && !sd_get_card_initialized() && !sd_mount())
 		sd_unmount();
 }

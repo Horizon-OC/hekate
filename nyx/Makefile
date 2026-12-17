@@ -38,9 +38,9 @@ OBJS += bpmp ccplex clock di i2c irq timer gpio pinmux pmc uart fuse \
 # CPU0 objects: all of Nyx.
 CPU0_NAMES =  nyx heap gfx config \
 		gui gui_info gui_tools gui_options gui_emmc_tools gui_emummc_tools gui_tools_partition_manager \
-		gui_tools_files gui_bgm gui_wallpaper gui_l4t_oc gui_modchip gui_frost fe_emummc_tools fe_emmc_tools
+		gui_tools_files gui_bgm gui_wallpaper gui_l4t_oc gui_modchip gui_frost gui_gpu_ui fe_emummc_tools fe_emmc_tools
 
-CPU0_NAMES += actmon audio hda clock di vic nvdec i2c timer gpio pinmux pmc se smmu tsec uart fuse kfuse \
+CPU0_NAMES += actmon audio hda clock di vic gm20b gm20b_ce gm20b_gr gm20b_fw nvdec i2c timer gpio pinmux pmc se smmu tsec uart fuse kfuse \
 		mc sdram ramdisk sdmmc sdmmc_driver emmc sd nx_emmc_bis \
 		dpout usbpd bm92t36 bq24193 max17050 max7762x max77620-rtc regulator_5v \
 		touch joycon tmp451 fan \
@@ -227,11 +227,103 @@ $(CPU0_BUILDDIR)/%.o: %.c $(TRACK_CPU0) | $(CPU0_BUILDDIR)
 
 $(CPU0_BUILDDIR)/%.o: %.S $(TRACK_CPU0) | $(CPU0_BUILDDIR)
 	@$(NYXECHO) Building $@
-	@$(CPU0_CC) $(CPU0_CFLAGS) -MMD -MP -c $< -o $@
+	@$(CPU0_CC) $(CPU0_CFLAGS) $(CPU0_EXTRA) -MMD -MP -c $< -o $@
+
+# VIC FCE microcode
+# Windows path. Run through cmd, as it has its own msys-2.0.dll and won't load under devkitPro's.
+ENVYAS ?= C:\customCommands\envyas.exe
+UCODE_DIR := $(CPU0_BUILDDIR)/ucode
+
+$(UCODE_DIR)/vic_fce_ucode.inc: ../bdk/ucode/vcomp.asm
+	@mkdir -p $(dir $@)
+	@echo "Assembling $<"
+	@cmd //c "$(ENVYAS) -m vcomp -i -o $(UCODE_DIR)/fce.bin $<"
+	@test -s $(UCODE_DIR)/fce.bin
+	@truncate -s %4 $(UCODE_DIR)/fce.bin
+	@od -An -v -tx1 $(UCODE_DIR)/fce.bin | sed -E 's/([0-9a-f]{2})/0x\1,/g' > $@
+
+$(CPU0_BUILDDIR)/vic.o: $(UCODE_DIR)/vic_fce_ucode.inc
+$(CPU0_BUILDDIR)/vic.o: CPU0_EXTRA = -I$(UCODE_DIR)
+
+# GPU shaders, compiled to DKSH with devkitPro's uam.
+UAM ?= $(DEVKITPRO)/tools/bin/uam
+SHADER_DIR := $(SOURCEDIR)/frontend/shaders
+SHADER_BUILDDIR := $(CPU0_BUILDDIR)/shaders
+
+$(SHADER_BUILDDIR)/%_vsh.inc: $(SHADER_DIR)/%_vsh.glsl
+	@mkdir -p $(dir $@)
+	@$(UAM) -s vert -o $(@:.inc=.dksh) $<
+	@od -An -v -tx1 $(@:.inc=.dksh) | sed -E 's/([0-9a-f]{2})/0x\1,/g' > $@
+
+$(SHADER_BUILDDIR)/%_fsh.inc: $(SHADER_DIR)/%_fsh.glsl
+	@mkdir -p $(dir $@)
+	@$(UAM) -s frag -o $(@:.inc=.dksh) $<
+	@od -An -v -tx1 $(@:.inc=.dksh) | sed -E 's/([0-9a-f]{2})/0x\1,/g' > $@
+
+$(SHADER_BUILDDIR)/%_csh.inc: $(SHADER_DIR)/%_csh.glsl
+	@mkdir -p $(dir $@)
+	@$(UAM) -s comp -o $(@:.inc=.dksh) $<
+	@od -An -v -tx1 $(@:.inc=.dksh) | sed -E 's/([0-9a-f]{2})/0x\1,/g' > $@
+
+$(CPU0_BUILDDIR)/gui_gpu_ui.o: $(addprefix $(SHADER_BUILDDIR)/, ui_vsh.inc ui_fsh.inc ui_resolve_fsh.inc frost_vsh.inc frost_fsh.inc)
+$(CPU0_BUILDDIR)/gui_gpu_ui.o: CPU0_EXTRA = -I$(SHADER_BUILDDIR) -I$(DEKO3D_DIR)/include
+
+# deko3d, on the gm20b driver. Its engine headers and MME macros are generated
+# with devkitPro's dekotools.
+CPU0_CXX := $(DEVKITA64)/bin/aarch64-none-elf-g++
+DEKODEF ?= $(DEVKITPRO)/tools/bin/dekodef
+DEKOMME ?= $(DEVKITPRO)/tools/bin/dekomme
+DEKO3D_DIR := ../bdk/gpu/deko3d
+DEKO3D_BUILDDIR := $(CPU0_BUILDDIR)/deko3d
+DEKO3D_GENDIR := $(DEKO3D_BUILDDIR)/gen
+
+DEKO3D_SRCS := $(wildcard $(DEKO3D_DIR)/*.cpp $(DEKO3D_DIR)/maxwell/*.cpp)
+DEKO3D_OBJS := $(patsubst $(DEKO3D_DIR)/%.cpp, $(DEKO3D_BUILDDIR)/%.o, $(DEKO3D_SRCS))
+DEKO3D_HDRS := $(addprefix $(DEKO3D_GENDIR)/, engine_2d.h engine_3d.h engine_compute.h engine_copy.h engine_gpfifo.h engine_inline.h mme_macros.h)
+DEKO3D_MMES := $(DEKO3D_GENDIR)/engine_3d.mme $(sort $(wildcard $(DEKO3D_DIR)/maxwell/*.mme))
+
+DEKO3D_CXXFLAGS = $(CPU0_ARCH) -O2 -std=gnu++17 -DNDEBUG=1 -D__DK_INTERNAL__ -DNYX_CPU0_IMAGE \
+		-fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit -fno-stack-protector -fno-pic \
+		-fno-asynchronous-unwind-tables -fno-strict-aliasing -ffunction-sections -fdata-sections \
+		-Wall -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable \
+		$(BDKINC) -I$(DEKO3D_DIR) -I$(DEKO3D_DIR)/maxwell -I$(DEKO3D_DIR)/include -I$(DEKO3D_GENDIR)
+
+$(DEKO3D_GENDIR)/engine_3d.h $(DEKO3D_GENDIR)/engine_3d.mme &: $(DEKO3D_DIR)/maxwell/engine_3d.def
+	@mkdir -p $(dir $@)
+	@$(DEKODEF) -h $(DEKO3D_GENDIR)/engine_3d.h -m $(DEKO3D_GENDIR)/engine_3d.mme $<
+
+$(DEKO3D_GENDIR)/%.h: $(DEKO3D_DIR)/maxwell/%.def
+	@mkdir -p $(dir $@)
+	@$(DEKODEF) -h $@ $<
+
+$(DEKO3D_GENDIR)/mme_macros.h: $(DEKO3D_MMES)
+	@mkdir -p $(dir $@)
+	@$(DEKOMME) -o $@ $^
+
+$(DEKO3D_BUILDDIR)/%.o: $(DEKO3D_DIR)/%.cpp $(DEKO3D_HDRS) $(TRACK_CPU0)
+	@mkdir -p $(dir $@)
+	@$(NYXECHO) Building $@
+	@$(CPU0_CXX) $(DEKO3D_CXXFLAGS) -MMD -MP -c $< -o $@
+
+-include $(DEKO3D_OBJS:.o=.d)
+
+# gm20b falcon microcode. FECS is signature checked, so these must assemble byte-identical.
+GM20B_UCODE := $(addprefix $(UCODE_DIR)/gm20b/, acr_bl.bin fecs_bl.bin fecs_inst.bin gpccs_inst.bin)
+
+$(UCODE_DIR)/gm20b/%.bin: ../bdk/ucode/gm20b/%.asm
+	@mkdir -p $(dir $@)
+	@echo "Assembling $<"
+	@rm -f $@
+	@cmd //c "$(ENVYAS) -m falcon -V fuc5 -i -o $@ $<"
+	@test -s $@
+
+# -MMD doesn't see .incbin.
+$(CPU0_BUILDDIR)/gm20b_fw.o: $(GM20B_UCODE) $(wildcard ../bdk/gpu/firmware/gm20b/*/*.bin)
+$(CPU0_BUILDDIR)/gm20b_fw.o: CPU0_EXTRA = -I$(UCODE_DIR)
 
 # Nyx has its own strtol and strtoul. The linker takes the first definition.
-$(CPU0_BUILDDIR)/cpu0.elf: $(CPU0_OBJS) $(NET_LIB_OBJS) $(FFMPEG_BUILDDIR)/libffmpeg.a
-	@$(CPU0_CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) $(NET_LIB_OBJS) -Wl,--allow-multiple-definition -Wl,--start-group $(FFMPEG_BUILDDIR)/libffmpeg.a \
+$(CPU0_BUILDDIR)/cpu0.elf: $(CPU0_OBJS) $(DEKO3D_OBJS) $(NET_LIB_OBJS) $(FFMPEG_BUILDDIR)/libffmpeg.a
+	@$(CPU0_CC) $(CPU0_LDFLAGS) $(CPU0_OBJS) $(DEKO3D_OBJS) $(NET_LIB_OBJS) -Wl,--allow-multiple-definition -Wl,--start-group $(FFMPEG_BUILDDIR)/libffmpeg.a \
 		-lc -lm -lgcc -Wl,--end-group -o $@
 
 $(CPU0_BUILDDIR)/cpu0.bin: $(CPU0_BUILDDIR)/cpu0.elf

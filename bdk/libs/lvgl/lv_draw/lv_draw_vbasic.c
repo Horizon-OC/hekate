@@ -61,6 +61,7 @@ static inline lv_color_t color_mix_2_alpha(lv_color_t bg_color, lv_opa_t bg_opa,
 static void (*draw_service_cb)(void);
 static bool draw_service_busy;
 void lv_draw_set_service_cb(void (*callback)(void)){draw_service_cb=callback;}
+const lv_draw_hw_t * lv_draw_hw;
 static const uint8_t * punch_map;
 void lv_vmap_set_punch(const void * map_p){punch_map=map_p;}
 static void draw_service(void)
@@ -81,6 +82,11 @@ void lv_vpx(lv_coord_t x, lv_coord_t y, const lv_area_t * mask_p, lv_color_t col
 {
     if(opa < LV_OPA_MIN) return;
     if(opa > LV_OPA_MAX) opa = LV_OPA_COVER;
+
+    if(lv_draw_hw) {
+        lv_draw_hw->px(x, y, mask_p, color, opa);
+        return;
+    }
 
     lv_vdb_t * vdb_p = lv_vdb_get();
     if(!vdb_p) {
@@ -130,6 +136,11 @@ void lv_vfill(const lv_area_t * cords_p, const lv_area_t * mask_p,
 {
     if(opa < LV_OPA_MIN) return;
     if(opa > LV_OPA_MAX) opa = LV_OPA_COVER;
+
+    if(lv_draw_hw) {
+        lv_draw_hw->fill(cords_p, mask_p, color, opa);
+        return;
+    }
 
     lv_area_t res_a;
     bool union_ok;
@@ -262,6 +273,11 @@ void lv_vletter(const lv_point_t * pos_p, const lv_area_t * mask_p,
 
     if(font_p == NULL) {
         LV_LOG_WARN("Font: character's bitmap not found");
+        return;
+    }
+
+    if(lv_draw_hw) {
+        lv_draw_hw->letter(pos_p, mask_p, font_p, letter, color, opa);
         return;
     }
 
@@ -409,6 +425,12 @@ void lv_vmap(const lv_area_t * cords_p, const lv_area_t * mask_p,
 
     if(opa < LV_OPA_MIN) return;
     if(opa > LV_OPA_MAX) opa = LV_OPA_COVER;
+
+    if(lv_draw_hw) {
+        lv_draw_hw->map(cords_p, mask_p, map_p, opa, chroma_key, alpha_byte, recolor, recolor_opa,
+                        punch_map && map_p == punch_map && opa == LV_OPA_COVER);
+        return;
+    }
 
     lv_area_t masked_a;
     bool union_ok;

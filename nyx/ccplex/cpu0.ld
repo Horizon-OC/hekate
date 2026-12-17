@@ -23,6 +23,6 @@ SECTIONS
     .data : { *(.data*) *(.got*) }
     .bss (NOLOAD) : ALIGN(16) { __bss_start = .; *(.bss*) *(COMMON); . = ALIGN(16); __bss_end = .; }
 
-    ASSERT(. <= 0x84800000, "CPU0 image is bigger than its 8 MiB")
+    ASSERT(. <= 0x84C00000, "CPU0 image is bigger than its 12 MiB")
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }
