@@ -262,17 +262,19 @@ static void _audio_clocks_setup(void) {
     APB_MISC(APB_MISC_GP_AUD_MCLK_CFGPADCTRL) = (APB_MISC(APB_MISC_GP_AUD_MCLK_CFGPADCTRL) & ~((0x1Fu << 20) | (0x1Fu << 12))) | (0x10u << 20) | (0x10u << 12);
 }
 
-static void _i2s_port_setup(const i2s_port_t *p, u32 clk_src_val)
-{
+static void _i2s_port_setup(const i2s_port_t *p, u32 clk_src_val) {
+    /* set up pinmux drive for i2c port*/
     PINMUX_AUX(p->pmx_fs)   = PINMUX_DRIVE_4X | PINMUX_PULL_DOWN;
     PINMUX_AUX(p->pmx_sclk) = PINMUX_DRIVE_4X | PINMUX_PULL_DOWN;
     PINMUX_AUX(p->pmx_dout) = PINMUX_DRIVE_4X | PINMUX_PULL_DOWN;
     PINMUX_AUX(p->pmx_din)  = PINMUX_DRIVE_4X | PINMUX_INPUT_ENABLE |
                               PINMUX_TRISTATE | PINMUX_PULL_DOWN;
-
+    
+    /* set ip i2s clock source*/
     CLOCK(p->clk_src) = clk_src_val;
     usleep(2);
 
+    /* set up i2s and soft reset it */
     APE(I2S_CG(p->base)) = 0;
     APE(I2S_CTRL(p->base)) = I2S1_CTRL_MASTER | (I2S1_CTRL_VAL & 0x7u);
     _wait_soft_reset(I2S_SOFT_RESET(p->base));
@@ -280,6 +282,7 @@ static void _i2s_port_setup(const i2s_port_t *p, u32 clk_src_val)
     APE(p->base + 0x04u) = 1;
     _wait_soft_reset(p->base + 0x04u);
 
+    /* set up i2s control and timing */
     APE(I2S_ENABLE(p->base)) = 1;
     APE(I2S_CTRL(p->base)) = I2S1_CTRL_VAL;
     APE(I2S_TIMING(p->base)) = I2S1_BITCNT;
@@ -289,10 +292,12 @@ static void _i2s_port_setup(const i2s_port_t *p, u32 clk_src_val)
     APE(I2S_RX_SLOT_CTRL(p->base)) = 0x00000000;
     APE(I2S_RX_CIF_CTRL(p->base)) = 0x03113300;
 
+    /* set up axbar rx */
     APE(p->axbar_rx + 0x200u) = 0;
     APE(p->axbar_rx + 0x400u) = 0;
     APE(p->axbar_rx) = AXBAR_SRC_ADMAIF1;
 
+    /* enable i2s */
     APE(I2S_RX_ENABLE(p->base)) = 1;
 }
 
