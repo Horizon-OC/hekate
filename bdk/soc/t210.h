@@ -83,6 +83,10 @@
 #define SYSCTR1_BASE     0x70100000
 #define CL_DVFS_BASE     0x70110000
 #define APE_BASE         0x702C0000
+#define APE_ADMAIF_BASE  0x702D0000u
+#define APE_AXBAR_BASE   0x702D0800u
+#define APE_I2S1_BASE    0x702D1000u
+#define APE_ADMA_BASE    0x702E2000u
 #define AHUB_BASE        0x702D0000
 #define ADMAIF_BASE      0x702D0000
 #define AXBAR_BASE       0x702D0800
@@ -101,6 +105,7 @@
 
 #define MMIO_REG32(base, off) *(vu32 *)((base) + (off))
 
+#define APE(off)             MMIO_REG32(APE_BASE, off)
 #define HOST1X(off)          MMIO_REG32(HOST1X_BASE, off)
 #define BPMP_CACHE_CTRL(off) MMIO_REG32(BPMP_CACHE_BASE, off)
 #define MSELECT(off)         MMIO_REG32(MSELECT_BASE, off)

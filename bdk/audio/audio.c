@@ -14,17 +14,12 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+/* Special thanks to CTCaer for his invaluable work on audio init */
+
 #include <bdk.h>
 #include "audio.h"
 
 #include <string.h>
-
-#define APE(a)  (*(vu32 *)(a))
-
-#define APE_ADMAIF_BASE     0x702D0000u
-#define APE_AXBAR_BASE      0x702D0800u
-#define APE_I2S1_BASE       0x702D1000u
-#define APE_ADMA_BASE       0x702E2000u
 
 #define ADMAIF_GLOBAL_ENABLE     (APE_ADMAIF_BASE + 0x700)
 #define ADMAIF_GLOBAL_SOFT_RST   (APE_ADMAIF_BASE + 0x704)
@@ -66,8 +61,6 @@
 #define ADMA_START_TIMEOUT_US   1000u
 #define ADMA_DONE_TIMEOUT_US    100000u
 
-#define LOG(...) ((void)0)
-
 #define RST_RATE_HZ     23437u
 #define PLLA_OUT0_HZ    120000000u
 #define PLLA_MISC2      0x5D8
@@ -100,9 +93,8 @@ typedef struct {
 } i2s_port_t;
 
 static const i2s_port_t kI2sPorts[] = {
-    { "I2S1/DAP1", APE_I2S1_BASE, AXBAR_I2S1_RX,
-      CLK_RST_CONTROLLER_CLK_SOURCE_I2S1,
-      PMX_DAP1_FS, PMX_DAP1_DIN, PMX_DAP1_DOUT, PMX_DAP1_SCLK },
+    /* Realtel ALC5639 Audio IC*/
+    { "I2S1/DAP1", APE_I2S1_BASE, AXBAR_I2S1_RX,  CLK_RST_CONTROLLER_CLK_SOURCE_I2S1, PMX_DAP1_FS, PMX_DAP1_DIN, PMX_DAP1_DOUT, PMX_DAP1_SCLK },
 };
 
 #undef I2S_CG
@@ -119,12 +111,16 @@ static const i2s_port_t kI2sPorts[] = {
 #define I2S_TIMING(b)        ((b) + 0xA4)
 #define I2S_SLOT_CTRL(b)     ((b) + 0xA8)
 
-static void _codec_w(u32 reg, u16 val)
-{
-    u8 buf[2] = { (u8)(val >> 8), (u8)(val & 0xFF) };
+/* Write to audio codec register */
+static void _codec_w(u32 reg, u16 val) {
+    u8 buf[2] = { 
+        (u8)(val >> 8), 
+        (u8)(val & 0xFF),
+    };
     i2c_send_buf_small(I2C_1, CODEC_ADDR, reg, buf, sizeof(buf));
 }
 
+/* read from audio codec register*/
 static u16 _codec_r(u32 reg)
 {
     u8 rb[2] = { 0, 0 };
