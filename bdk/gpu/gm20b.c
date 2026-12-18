@@ -40,7 +40,7 @@ static void cpu0_dfll_i2c_hold(bool hold) {}
 #define  PLLP_OUT5_204MHZ      (2u << 24) // 408MHz * 2 / (n + 2).
 #define  PLLP_OUT5_MASK        0xFF030000u
 
-#define GPU_DEFAULT_KHZ        192000
+#define GPU_DEFAULT_KHZ        307200
 #define GPU_STEP_KHZ           76800
 
 // PMU idle counters

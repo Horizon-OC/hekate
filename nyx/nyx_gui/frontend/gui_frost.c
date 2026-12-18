@@ -26,6 +26,7 @@
 
 #include "gui_frost.h"
 #include "gui_gpu.h"
+#include "gui_wallpaper.h"
 
 /*
  * Frosted glass. VIC draws the blurred wallpaper itself, under the UI: the CPU
@@ -74,7 +75,6 @@ static u32 fs_strength;
 
 // VIC draws the frost. Off without a wallpaper layer.
 static bool fs_active;
-static bool fs_suspended;
 
 // VIC state: 0 not tried yet, 1 works, -1 failed.
 static s32 fs_vic;
@@ -652,12 +652,19 @@ static u16 fs_radius[FS_RECTS];
 static u32 fs_rect_count;
 static bool fs_covered; // One of them is the whole screen.
 
-static void _collect(lv_obj_t *parent, const lv_area_t *clip)
+// The children of parent, from 'from' on. All of them if from is NULL.
+static void _collect(lv_obj_t *parent, lv_obj_t *from, const lv_area_t *clip)
 {
 	lv_obj_t *obj = NULL;
+	bool started = !from;
 
 	while ((obj = lv_obj_get_child(parent, obj)))
 	{
+		if (obj == from)
+			started = true;
+		if (!started)
+			continue;
+
 		if (lv_obj_get_hidden(obj) || lv_obj_get_opa_scale(obj) < LV_OPA_MIN)
 			continue;
 
@@ -669,7 +676,7 @@ static void _collect(lv_obj_t *parent, const lv_area_t *clip)
 		lv_style_t *style = lv_obj_get_style(obj);
 		if (!style || !style->frost)
 		{
-			_collect(obj, &area);
+			_collect(obj, NULL, &area);
 			continue;
 		}
 
@@ -692,14 +699,29 @@ static void _collect(lv_obj_t *parent, const lv_area_t *clip)
 	}
 }
 
+// While a video plays it covers the screen. Only what is above its layer is visible.
+static lv_obj_t *_video_layer(lv_obj_t *scr)
+{
+	if (!gui_wallpaper_playing())
+		return NULL;
+
+	lv_obj_t *top = NULL;
+	for (lv_obj_t *obj = NULL; (obj = lv_obj_get_child(scr, obj));)
+		if (!lv_obj_get_hidden(obj) && lv_obj_get_width(obj) == LV_HOR_RES && lv_obj_get_height(obj) == LV_VER_RES)
+			top = obj;
+
+	return top;
+}
+
 static void _collect_rects(void)
 {
 	static const lv_area_t screen = { 0, 0, 1279, 719 };
+	lv_obj_t *scr = lv_scr_act();
 
 	fs_rect_count = 0;
 	fs_covered = false;
-	_collect(lv_scr_act(), &screen);
-	_collect(lv_layer_top(), &screen);
+	_collect(scr, _video_layer(scr), &screen);
+	_collect(lv_layer_top(), NULL, &screen);
 }
 
 // VIC pastes rectangles. Puts the frame back where the corners are cut off.
@@ -890,7 +912,7 @@ bool gui_frost_ready(void)
 
 static void _tick(void *unused)
 {
-	bool on = fs_strength && !fs_suspended && gui_wallpaper_frame();
+	bool on = fs_strength && gui_wallpaper_frame();
 
 	if (on && !fs_vic)
 		fs_vic = _vic_calibrate() ? 1 : -1;
@@ -898,13 +920,6 @@ static void _tick(void *unused)
 	on = on && fs_vic > 0;
 	if (on != fs_active)
 		_set_active(on);
-}
-
-void gui_frost_suspend(bool suspend)
-{
-	fs_suspended = suspend;
-	if (suspend && fs_active)
-		_set_active(false);
 }
 
 void gui_frost_set_strength(u32 strength)

@@ -24,6 +24,7 @@
 #include "gui_tools_files.h"
 #include "gui_bgm.h"
 #include "gui_wallpaper.h"
+#include "gui_frost.h"
 #include "gui_download.h"
 #include <libs/fatfs/ff.h>
 
@@ -1053,6 +1054,8 @@ static void _fm_vp_update(void *unused)
 		lv_bar_set_value(fm_vp.seek, (u64)pos * 1000 / length);
 	fm_vp.dragging = dragged;
 
+	if (!lv_slider_is_dragged(fm_vp.vol))
+		lv_bar_set_value(fm_vp.vol, bgm_get_volume());
 	if (lv_slider_is_dragged(fm_vp.vol))
 		_fm_vp_wake();
 
@@ -1096,7 +1099,7 @@ static lv_res_t _fm_vp_tap_action(lv_obj_t *btn)
 
 static lv_res_t _fm_vp_vol_action(lv_obj_t *slider)
 {
-	bgm_player_set_volume(lv_slider_get_value(slider));
+	bgm_set_volume(lv_slider_get_value(slider));
 	_fm_vp_wake();
 
 	return LV_RES_OK;
@@ -1105,17 +1108,15 @@ static lv_res_t _fm_vp_vol_action(lv_obj_t *slider)
 static void _fm_vp_dpad(int dir)
 {
 	u32 pos = gui_player_position();
-	u32 vol = bgm_player_volume();
 
 	switch (dir)
 	{
 	case NYX_DPAD_LEFT:  gui_player_seek(pos > 10000 ? pos - 10000 : 0); break;
 	case NYX_DPAD_RIGHT: gui_player_seek(pos + 10000); break;
-	case NYX_DPAD_UP:    bgm_player_set_volume(vol + 5); break;
-	case NYX_DPAD_DOWN:  bgm_player_set_volume(vol > 5 ? vol - 5 : 0); break;
+	case NYX_DPAD_UP:    gui_volume_step(1); break;
+	case NYX_DPAD_DOWN:  gui_volume_step(-1); break;
 	}
 
-	lv_bar_set_value(fm_vp.vol, bgm_player_volume());
 	_fm_vp_wake();
 }
 
@@ -1167,8 +1168,12 @@ static void _fm_vp_open(void)
 	lv_style_copy(&shade, &lv_style_plain);
 	shade.body.main_color = LV_COLOR_HEX(0x000000);
 	shade.body.grad_color = shade.body.main_color;
-	shade.body.opa = LV_OPA_60;
 	shade.body.radius = 6;
+
+	// Liquid glass over the picture when frosted glass is on.
+	bool glass = n_cfg.frosted_glass && gui_frost_ready();
+	shade.frost = glass ? 1 : 0;
+	shade.body.opa = glass ? gui_frost_tint_opa() : LV_OPA_60;
 
 	lv_obj_t *root = lv_obj_create(lv_scr_act(), NULL);
 	lv_obj_set_style(root, &clear);
@@ -1224,7 +1229,7 @@ static void _fm_vp_open(void)
 	lv_obj_set_size(fm_vp.vol, LV_DPI * 2, LV_DPI / 4);
 	lv_obj_align(fm_vp.vol, close, LV_ALIGN_OUT_LEFT_MID, -LV_DPI / 2, 0);
 	lv_slider_set_range(fm_vp.vol, 0, 100);
-	lv_bar_set_value(fm_vp.vol, bgm_player_volume());
+	lv_bar_set_value(fm_vp.vol, bgm_get_volume());
 	lv_slider_set_action(fm_vp.vol, _fm_vp_vol_action);
 
 	lv_obj_t *vol_icon = lv_label_create(bar, NULL);
@@ -1249,6 +1254,13 @@ static void _fm_vp_open(void)
 
 	_fm_vp_wake();
 	fm_vp.task = lv_task_create(_fm_vp_update, 100, LV_TASK_PRIO_MID, NULL);
+	lv_obj_invalidate(lv_scr_act());
+}
+
+// Runs after the press that opened it has finished, like the WAV player.
+static void _fm_vp_open_task(void *unused)
+{
+	_fm_vp_open();
 }
 
 static lv_res_t _fm_entry_press(lv_obj_t *btn)
@@ -1320,7 +1332,10 @@ static lv_res_t _fm_entry_action(lv_obj_t *btn)
 		else if (_fm_is_text(fm.sel))
 			_fm_view_text();
 		else if (_fm_is_video(fm.sel))
-			_fm_vp_open();
+		{
+			lv_task_t *t = lv_task_create(_fm_vp_open_task, LV_TASK_ONESHOT, LV_TASK_PRIO_LOWEST, NULL);
+			lv_task_once(t);
+		}
 
 		return LV_RES_OK;
 	}

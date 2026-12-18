@@ -50,8 +50,8 @@ bool bgm_clock_is_video();
 u32 bgm_clock_ppm();
 void bgm_player(bool on);
 void bgm_player_no_audio(); // Plays the music, for a video without sound.
-u32  bgm_player_volume();
-void bgm_player_set_volume(u32 pct);
+u32  bgm_get_volume();
+void bgm_set_volume(u32 pct); // The one volume, for everything that makes sound.
 
 void bgm_pause();
 void bgm_resume();

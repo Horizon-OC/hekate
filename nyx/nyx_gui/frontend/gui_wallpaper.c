@@ -433,6 +433,11 @@ void gui_wallpaper_sd_block(bool block)
 		sd_unmount();
 }
 
+bool gui_wallpaper_playing(void)
+{
+	return player;
+}
+
 bool gui_wallpaper_readable()
 {
 	return !streaming || (!sd_blocks && sd_get_card_initialized());
@@ -582,7 +587,6 @@ void gui_player_close(void)
 	player = false;
 	_player_stop();
 	streaming = false;
-	gui_frost_suspend(false);
 
 	wp_active = false;
 	_video_init();
@@ -627,7 +631,6 @@ bool gui_player_open(const char *path)
 		return false;
 	}
 
-	gui_frost_suspend(true);
 	wp_dsc.header.always_zero = 0;
 	wp_dsc.header.w  = WP_WIDTH;
 	wp_dsc.header.h  = WP_HEIGHT;
@@ -640,7 +643,7 @@ bool gui_player_open(const char *path)
 	player_frames = video_frames();
 
 	u32 rate, length_ms;
-	if (bgm_forced() || video_audio_open(fps, &rate, &length_ms) || !bgm_video_start(rate, length_ms))
+	if (video_audio_open(fps, &rate, &length_ms) || !bgm_video_start(rate, length_ms))
 		bgm_player_no_audio();
 
 	start_ms = _clock_ms();

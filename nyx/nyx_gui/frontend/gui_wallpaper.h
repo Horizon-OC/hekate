@@ -28,6 +28,7 @@ void gui_wallpaper_layer_off(void);
 // Plays a file in place of the wallpaper, on the same buffers.
 bool gui_player_open(const char *path);
 void gui_player_close(void);
+bool gui_wallpaper_playing(void);
 const void *gui_player_image(void);
 void gui_player_pause(bool pause);
 bool gui_player_paused(void);

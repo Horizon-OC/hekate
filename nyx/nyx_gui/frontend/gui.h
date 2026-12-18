@@ -73,6 +73,7 @@ enum {
 
 extern void (*nyx_jc_y_action)(void);
 extern void (*nyx_jc_dpad_action)(int dir);
+void gui_volume_step(int dir); // Vol+ (1) or Vol- (-1). Changes the volume for all of Nyx.
 
 extern lv_img_dsc_t *icon_switch;
 extern lv_img_dsc_t *icon_payload;

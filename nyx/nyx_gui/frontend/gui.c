@@ -761,8 +761,82 @@ static void _controllers_menu_task(void *unused)
 	gui_bt_pair_menu_toggle();
 }
 
+static lv_obj_t *vol_popup = NULL;
+static lv_obj_t *vol_popup_lbl = NULL;
+static u32 vol_popup_until = 0; // 0 when hidden.
+
+static void _volume_popup(u32 vol)
+{
+	static lv_style_t vol_style;
+	if (!vol_popup)
+	{
+		lv_style_copy(&vol_style, &lv_style_plain);
+		vol_style.body.main_color = LV_COLOR_HEX(0x000000);
+		vol_style.body.grad_color = vol_style.body.main_color;
+		vol_style.body.radius = 6;
+
+		vol_popup = lv_obj_create(lv_layer_top(), NULL);
+		lv_obj_set_size(vol_popup, LV_DPI * 3, LV_DPI * 3 / 4);
+		lv_obj_align(vol_popup, NULL, LV_ALIGN_CENTER, 0, 0);
+		vol_popup_lbl = lv_label_create(vol_popup, NULL);
+	}
+
+	// Liquid glass when frosted glass is on and there is a wallpaper to blur.
+	bool glass = n_cfg.frosted_glass && gui_frost_ready();
+	vol_style.frost = glass ? 2 : 0;
+	vol_style.body.opa = glass ? gui_frost_tint_opa() : LV_OPA_60;
+	lv_obj_set_style(vol_popup, &vol_style);
+
+	char txt[24];
+	s_printf(txt, "Volume  %d%%", vol);
+	lv_label_set_text(vol_popup_lbl, txt);
+	lv_obj_align(vol_popup_lbl, vol_popup, LV_ALIGN_CENTER, 0, 0);
+	lv_obj_set_hidden(vol_popup, false);
+	vol_popup_until = get_tmr_ms() + 1200;
+}
+
+void gui_volume_step(int dir)
+{
+	u32 vol = bgm_get_volume();
+	vol = dir > 0 ? MIN(vol + 5, 100) : (vol > 5 ? vol - 5 : 0);
+
+	bgm_set_volume(vol);
+	_volume_popup(bgm_get_volume());
+	create_nyx_config_entry(false);
+}
+
 static bool _jc_virt_mouse_read(lv_indev_data_t *data)
 {
+	// Volume buttons. One step on press, then repeats while held. Read before Joy-Con, which may be absent.
+	static u8 vol_last = 0;
+	static u32 vol_next = 0;
+	u8 vol = btn_read_vol() & (BTN_VOL_UP | BTN_VOL_DOWN);
+	if (vol == (BTN_VOL_UP | BTN_VOL_DOWN))
+		vol = 0;
+
+	if (vol)
+	{
+		int dir = (vol == BTN_VOL_UP) ? 1 : -1;
+		u32 now = get_tmr_ms();
+		if (vol != vol_last)
+		{
+			gui_volume_step(dir);
+			vol_next = now + 400;
+		}
+		else if ((s32)(now - vol_next) >= 0)
+		{
+			gui_volume_step(dir);
+			vol_next = now + 80;
+		}
+	}
+	vol_last = vol;
+
+	if (vol_popup_until && (s32)(get_tmr_ms() - vol_popup_until) >= 0)
+	{
+		lv_obj_set_hidden(vol_popup, true);
+		vol_popup_until = 0;
+	}
+
 	if (n_cfg.jc_disable && !gui_bt_pair_active())
 	{
 		data->state = LV_INDEV_STATE_REL;
@@ -1454,13 +1528,12 @@ static void _check_sd_card_removed(void *params)
 		reload_nyx(dark_bg, false);
 }
 
-lv_task_t *task_emmc_errors;
+static bool emmc_warn_pending = true;
 static void _nyx_emmc_issues_warning(void *params)
 {
-	if (emmc_get_mode() < EMMC_MMC_HS400)
+	if (emmc_warn_pending && emmc_get_mode() < EMMC_MMC_HS400)
 	{
-		// Remove task.
-		lv_task_del(task_emmc_errors);
+		emmc_warn_pending = false;
 
 		lv_obj_t *dark_bg = lv_obj_create(lv_scr_act(), NULL);
 		lv_obj_set_style(dark_bg, &mbox_darken);
@@ -1481,6 +1554,13 @@ static void _nyx_emmc_issues_warning(void *params)
 		lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 		lv_obj_set_top(mbox, true);
 	}
+}
+
+// One 2s task for both checks.
+static void _periodic_checks(void *params)
+{
+	_check_sd_card_removed(params);
+	_nyx_emmc_issues_warning(params);
 }
 
 static lv_res_t _reboot_ofw_action(lv_obj_t *btns, const char *txt)
@@ -1983,6 +2063,8 @@ static void _update_fps(void *params)
 
 static void _update_clocks(void *params)
 {
+	_update_fps(NULL);
+
 	cpu0_dfll_tick();
 
 	u32 cpu_khz = clock_get_dev_freq(CLK_PTO_CCLK_G_DIV2) * 2;
@@ -3136,13 +3218,8 @@ static void _nyx_main_menu(lv_theme_t * th)
 	system_tasks.task.status_bar = lv_task_create(_update_status_bar, 5000, LV_TASK_PRIO_LOW, NULL);
 	lv_task_ready(system_tasks.task.status_bar);
 
-	lv_task_create(_update_fps, 1000, LV_TASK_PRIO_LOW, NULL);
 	lv_task_create(_update_clocks, 1000, LV_TASK_PRIO_LOW, NULL);
-
-	lv_task_create(_check_sd_card_removed, 2000, LV_TASK_PRIO_LOWEST, NULL);
-
-	task_emmc_errors = lv_task_create(_nyx_emmc_issues_warning, 2000, LV_TASK_PRIO_LOWEST, NULL);
-	lv_task_ready(task_emmc_errors);
+	lv_task_create(_periodic_checks, 2000, LV_TASK_PRIO_LOWEST, NULL);
 
 	// Create top level global line separators.
 	lv_obj_t *line = lv_cont_create(lv_layer_top(), NULL);
@@ -3382,12 +3459,6 @@ void hw_display_external_end(void)
     tv.hardware_exit = false;
 }
 
-static void _cancel(void)
-{
-    _stop();
-    tv.suspended = true;
-}
-
 static void _begin(void)
 {
     _tv_hold(true);
@@ -3444,11 +3515,6 @@ static void gui_tv_service(void)
     }
 
     if (tv.running) {
-        if (btn_read_vol() & BTN_VOL_DOWN) {
-            if (!gui_bt_pair_waiting())
-                _cancel();
-            return;
-        }
         if ((u32)(now - tv.started) >= TV_RUN_LIMIT_MS) {
             _stop();
             tv.retry_at = now + 1000;

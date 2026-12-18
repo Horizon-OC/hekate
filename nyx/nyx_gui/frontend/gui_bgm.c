@@ -48,7 +48,6 @@ static bool bgm_playing = false;
 static bool bgm_video = false;     // The source is the wallpaper's audio track,
 static bool bgm_video_run = false; // which only plays while the wallpaper does.
 static bool bgm_player_on = false;
-static u32 bgm_player_vol = 50;
 
 // How much of the track has played since then, in ms. The output clock is a bit off.
 static u32 _bgm_elapsed(u32 since)
@@ -58,7 +57,7 @@ static u32 _bgm_elapsed(u32 since)
 
 static u32 _bgm_volume()
 {
-	return bgm_player_on ? bgm_player_vol : n_cfg.bgm_volume;
+	return n_cfg.bgm_volume;
 }
 static lv_task_t *bgm_wrap_task = NULL;
 static lv_obj_t* bgm_vol_lbl = NULL;
@@ -186,7 +185,7 @@ static void _vs_halt()
 	if (vs_playing)
 	{
 		audio_bgm_stop();
-		audio_set_digital_volume(100);
+		audio_set_digital_volume(_bgm_volume());
 	}
 
 	vs_playing = false;
@@ -333,7 +332,7 @@ static void _bgm_halt()
 
 	audio_bgm_stop();
 
-	audio_set_digital_volume(100);
+	audio_set_digital_volume(_bgm_volume());
 }
 
 static void _bgm_play();
@@ -588,16 +587,15 @@ void bgm_player_no_audio()
 		_bgm_load_start(n_cfg.bgm_path);
 }
 
-u32 bgm_player_volume()
+u32 bgm_get_volume()
 {
-	return bgm_player_vol;
+	return n_cfg.bgm_volume;
 }
 
-void bgm_player_set_volume(u32 pct)
+void bgm_set_volume(u32 pct)
 {
-	bgm_player_vol = MIN(pct, 100);
-	if (bgm_player_on && (bgm_playing || vs_playing))
-		audio_set_digital_volume(bgm_player_vol);
+	n_cfg.bgm_volume = MIN(pct, 100);
+	audio_set_digital_volume(n_cfg.bgm_volume);
 }
 
 static const char *_bgm_load_start(const char *path)
