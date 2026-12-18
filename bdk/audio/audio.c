@@ -16,6 +16,9 @@
 
 /* Special thanks to CTCaer for his invaluable work on audio init */
 
+/* All chapter names are from the alc5640 datasheet                             */
+/* Even though Switch uses ALC5639, they are virtually identical                */
+/* https://www.alldatasheet.com/datasheet-pdf/view/1132327/REALTEK/ALC5640.html */
 #include <bdk.h>
 #include "audio.h"
 
@@ -129,24 +132,30 @@ static u16 _codec_r(u32 reg)
     return (u16)((rb[0] << 8) | rb[1]);
 }
 
+/* Write a bitand/or to a audio codec register */
 static void _codec_rmw(u32 reg, u16 and_mask, u16 or_mask)
 {
     _codec_w(reg, (u16)((_codec_r(reg) & and_mask) | or_mask));
 }
 
-static void _codec_pr_w(u16 idx, u16 val)
-{
-    _codec_w(0x6A, idx);
-    _codec_w(0x6C, val);
+/* Private Register */
+/* Refer to 8.47 and 8.48 */
+static void _codec_pr_w(u16 idx, u16 val) {
+    _codec_w(0x6A, idx); /* MX-6Ah: Private Register Index, 8.47 */
+    _codec_w(0x6C, val); /* MX-6Ch: Private Register Data,  8.48 */
 }
 
+/* Wait for a "soft reset", which disables/clears interupt and issues it to APE */
 static bool _wait_soft_reset(u32 addr)
 {
     for (u32 i = 0; i < 5; i++) {
-        if (!(APE(addr) & BIT(0)))
+        if (!(APE(addr) & BIT(0))) {
             return true;
+        }
+        /* not strictly needed, but good to have */
         msleep(1);
     }
+
     APE(addr) = 0;
     return !(APE(addr) & BIT(0));
 }
@@ -154,8 +163,9 @@ static bool _wait_soft_reset(u32 addr)
 static u32 _plla_vco = 0;
 
 /* exact clock divider for common audio clock rates */
-static u32 _plla_set_family(u32 sample_rate)
-{
+/* otherwise there will be a small % error on audio clocks, causing drift/bad pitch */
+/* borrowed from L4T kernel */
+static u32 _plla_set_family(u32 sample_rate) {
     // 11.025, 22.05, 44.1 and 88.2kHz
     bool standard_audio = !(sample_rate % 11025u);
     u32 vco_hz    = standard_audio ? 705600000u : 768000000u; // 19.2MHz * 36.75, * 40.
@@ -166,20 +176,28 @@ static u32 _plla_set_family(u32 sample_rate)
     if (vco_hz == _plla_vco)
         return vco_hz;
 
+    /* disable PLLA */
     CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) &= ~BIT(30);
     usleep(2);
+    /* set PLLA to our optimum base */
     CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) = pll_base;
     if (standard_audio) {
-        // 36 + 1/2 + 2048 / 8192.
+        /* 36 + 1/2 + 2048 / 8192. */
+        /* program SDM configuration to get the precise rate */
         u32 sdm_din = 2048u;
         CLOCK(CLK_RST_CONTROLLER_PLLA_MISC1) = (CLOCK(CLK_RST_CONTROLLER_PLLA_MISC1) & ~0xFFFFu) | sdm_din;
         CLOCK(PLLA_MISC2) |= PLLA_MISC2_EN_SDM;
     } else {
+        /* don't program SDM if we don't know exactly what we are programming */
         CLOCK(PLLA_MISC2) &= ~PLLA_MISC2_EN_SDM;
     }
+    
     usleep(2);
+
+    /* re-enable PLLA after reprogram */
     CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) = pll_base | BIT(30);
 
+    /* wait until the PLL is re-locked*/
     for (u32 i = 0; i < 100; i++) {
         if (CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) & BIT(27)) // Locked.
             break;
@@ -191,9 +209,9 @@ static u32 _plla_set_family(u32 sample_rate)
     return vco_hz;
 }
 
-static void _audio_clocks_setup(void)
-{
+static void _audio_clocks_setup(void) {
     _plla_vco = 0;
+    /* disable PLLA , set it to the optimal value, and wait till it relocks */
     CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) &= ~BIT(30);
     CLOCK(CLK_RST_CONTROLLER_PLLA_MISC) &= ~PLLA_BASE_IDDQ;
     usleep(5);
@@ -202,23 +220,31 @@ static void _audio_clocks_setup(void)
     CLOCK(CLK_RST_CONTROLLER_PLLA_OUT) = PLLA_OUT_VAL;
     u32 lock = 0;
     for (u32 i = 0; i < 100; i++) {
-        if (CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) & BIT(27)) { lock = 1; break; }
+        if (CLOCK(CLK_RST_CONTROLLER_PLLA_BASE) & BIT(27)) { 
+            lock = 1;
+            break;
+        }
         usleep(100);
     }
 
     (void)lock;
 
     /* EXTPERIPH1 -> AUD_MCLK: PLLP_OUT0 (408MHz), n=32 => 24MHz (1024 * 23437.5Hz). */
+    /* configure external peripheral clocks for the Audio IC */
+    /* reset the extperiph clock and clear any stray enable clocks */
     CLOCK(CLK_RST_CONTROLLER_RST_DEV_V_SET) = BIT(CLK_V_EXTPERIPH1);
     CLOCK(CLK_RST_CONTROLLER_CLK_ENB_V_CLR) = BIT(CLK_V_EXTPERIPH1);
     usleep(2);
+    /* source the extperiph clock off PLLA */
     CLOCK(CLK_RST_CONTROLLER_CLK_SOURCE_EXTPERIPH1) = (2u << 29) | 0x20u;
     usleep(2);
+    /* enable hda clocks and clear their reset */
     CLOCK(CLK_RST_CONTROLLER_CLK_ENB_V_SET) = BIT(CLK_V_EXTPERIPH1);
     usleep(2);
     CLOCK(CLK_RST_CONTROLLER_RST_DEV_V_CLR) = BIT(CLK_V_EXTPERIPH1);
     (void)CLOCK(CLK_RST_CONTROLLER_RST_DEV_V_SET);
 
+    /* soft reset adma */
     APE(ADMA_GLOBAL_SOFT_RST) = 1;
     _wait_soft_reset(ADMA_GLOBAL_SOFT_RST);
     APE(ADMA_GLOBAL_CMD) = 1;
@@ -226,17 +252,14 @@ static void _audio_clocks_setup(void)
     _wait_soft_reset(ADMAIF_GLOBAL_SOFT_RST);
     APE(ADMAIF_GLOBAL_ENABLE) = 1;
 
+    /* set the adma configuration for tx */
     APE(ADMAIF_CH0_TX_CIF_CTRL) = 0x43113300;
     APE(ADMAIF_CH0_TX_FIFO_CTRL) = 0x02000300;
 
-    /* AUD_MCLK pad drive strength / PMC. */
-    PMC(APBDEV_PMC_CLK_OUT_CNTRL) |= PMC_CLK_OUT_CNTRL_CLK1_SRC_SEL(OSC_CAR) |
-                                     PMC_CLK_OUT_CNTRL_CLK1_FORCE_EN;
+    /* set up AUD_MCLK pad drive strength */
+    PMC(APBDEV_PMC_CLK_OUT_CNTRL) |= PMC_CLK_OUT_CNTRL_CLK1_SRC_SEL(OSC_CAR) | PMC_CLK_OUT_CNTRL_CLK1_FORCE_EN;
     PINMUX_AUX(PINMUX_AUX_AUD_MCLK) = PINMUX_PULL_NONE;
-    APB_MISC(APB_MISC_GP_AUD_MCLK_CFGPADCTRL) =
-        (APB_MISC(APB_MISC_GP_AUD_MCLK_CFGPADCTRL)
-         & ~((0x1Fu << 20) | (0x1Fu << 12)))
-        | (0x10u << 20) | (0x10u << 12);
+    APB_MISC(APB_MISC_GP_AUD_MCLK_CFGPADCTRL) = (APB_MISC(APB_MISC_GP_AUD_MCLK_CFGPADCTRL) & ~((0x1Fu << 20) | (0x1Fu << 12))) | (0x10u << 20) | (0x10u << 12);
 }
 
 static void _i2s_port_setup(const i2s_port_t *p, u32 clk_src_val)
