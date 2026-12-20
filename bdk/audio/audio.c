@@ -24,6 +24,9 @@
 
 #include <string.h>
 
+#undef APE
+#define APE(a)  (*(vu32 *)(a))
+
 #define ADMAIF_GLOBAL_ENABLE     (APE_ADMAIF_BASE + 0x700)
 #define ADMAIF_GLOBAL_SOFT_RST   (APE_ADMAIF_BASE + 0x704)
 #define ADMAIF_CH0_TX_ENABLE     (APE_ADMAIF_BASE + 0x300)
@@ -307,6 +310,7 @@ typedef struct {
     u16 val;
 } codec_reg_t;
 
+/* write a table of registers to a private or nonprivate part of the Audio IC */
 static void _codec_write_table(const codec_reg_t *tbl, u32 count) {
     for (u32 i = 0; i < count; i++) {
         if (tbl[i].pr) {
@@ -316,6 +320,8 @@ static void _codec_write_table(const codec_reg_t *tbl, u32 count) {
         }
     }
 }
+
+/* EQ values for proper speaker sound. */
 
 /* Icosa/Iowa */
 static const codec_reg_t kEqDefault[] = {
@@ -344,16 +350,20 @@ static const codec_reg_t kEqAula[] = {
     { 0, 0xB4, 0x2B30 },
 };
 
+/* equalization setup */
 static void _codec_eq_setup(void)
 {
     const codec_reg_t *eq = kEqDefault;
     u32 hw_type = fuse_read_hw_type();
 
+    /* grab the appropriate table based on fuse type*/
     if (hw_type == FUSE_NX_HW_TYPE_HOAG) {
         eq = kEqHoag;
     } else if (hw_type == FUSE_NX_HW_TYPE_AULA) {
         eq = kEqAula;
     } else {
+        eq = kEqDefault;
+        /* TODO: Test on Icosa/iowa more */
         /* taken fom L4T */
         static const u16 kBandPass[] = {
             0xC5E9, 0x1A98, 0x1D2C, 0xC882, 0x1C10, 0x01F4,   /* 0xA2..0xA7 */
@@ -364,19 +374,25 @@ static void _codec_eq_setup(void)
         }
     }
 
+    /* write the obtained EQ settings */
     _codec_write_table(eq, sizeof(kEqDefault) / sizeof(kEqDefault[0]));
 }
 
+/* set up playback of codec */
 static void _codec_playback_setup(bool use_bclk_pll)
 {
+    /* reset all registers */
     _codec_w(0x00, 0x0000);
     msleep(2);
+    /* undocumented magic... thanks realtek */
     _codec_pr_w(0x77, 0x9F00);
+    /* set up power management control */
     _codec_w(0x63, 0xA810);
     msleep(50);
     _codec_w(0x63, 0xA810 | 0x4008);
     msleep(10);
 
+    /* init table of commands to send to codec */
     static const codec_reg_t codecInitTable[] = {
         { 1, 0x1B, 0x0200 }, { 0, 0xFA, 0x3E01 }, { 0, 0x73, 0x8814 },
         { 1, 0x1D, 0x0347 }, { 1, 0x3D, 0x3600 }, { 1, 0x12, 0x0AA8 },
