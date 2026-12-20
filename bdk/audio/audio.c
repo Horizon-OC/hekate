@@ -24,40 +24,42 @@
 
 #include <string.h>
 
-#undef APE
-#define APE(a)  (*(vu32 *)(a))
+#define APE_ADMAIF_OFF   0x10000u   /* 0x702D0000 */
+#define APE_AXBAR_OFF    0x10800u   /* 0x702D0800 */
+#define APE_I2S1_OFF     0x11000u   /* 0x702D1000 */
+#define APE_ADMA_OFF     0x22000u   /* 0x702E2000 */
 
-#define ADMAIF_GLOBAL_ENABLE     (APE_ADMAIF_BASE + 0x700)
-#define ADMAIF_GLOBAL_SOFT_RST   (APE_ADMAIF_BASE + 0x704)
-#define ADMAIF_CH0_TX_ENABLE     (APE_ADMAIF_BASE + 0x300)
-#define ADMAIF_CH0_TX_CIF_CTRL   (APE_ADMAIF_BASE + 0x320)
-#define ADMAIF_CH0_TX_FIFO_CTRL  (APE_ADMAIF_BASE + 0x328)
-#define ADMAIF_CH0_TX_FIFO_WRITE (APE_ADMAIF_BASE + 0x32C)
+#define ADMAIF_GLOBAL_ENABLE     (APE_ADMAIF_OFF + 0x700)
+#define ADMAIF_GLOBAL_SOFT_RST   (APE_ADMAIF_OFF + 0x704)
+#define ADMAIF_CH0_TX_ENABLE     (APE_ADMAIF_OFF + 0x300)
+#define ADMAIF_CH0_TX_CIF_CTRL   (APE_ADMAIF_OFF + 0x320)
+#define ADMAIF_CH0_TX_FIFO_CTRL  (APE_ADMAIF_OFF + 0x328)
+#define ADMAIF_CH0_TX_FIFO_WRITE (APE_ADMAIF_OFF + 0x32C)
 #define ADMAIF_TX_FIFO_CTRL_PIO  BIT(31)
-#define ADMAIF_CH0_SOFT_RST      (APE_ADMAIF_BASE + 0x304)
+#define ADMAIF_CH0_SOFT_RST      (APE_ADMAIF_OFF + 0x304)
 #define ADMAIF_CH0_CIF_VAL       0x40113340u
 #define ADMAIF_CH0_FIFO_VAL      0x00300700u
 
-#define AXBAR_I2S1_RX           (APE_AXBAR_BASE + 0x40)
+#define AXBAR_I2S1_RX           (APE_AXBAR_OFF + 0x40)
 #define AXBAR_SRC_ADMAIF1       BIT(0)
 
-#define APE_I2S1_ENABLE         (APE_I2S1_BASE + 0x80)
+#define APE_I2S1_ENABLE         (APE_I2S1_OFF + 0x80)
 
-#define ADMA_GLOBAL_CMD         (APE_ADMA_BASE + 0xC00)
-#define ADMA_GLOBAL_SOFT_RST    (APE_ADMA_BASE + 0xC04)
-#define ADMA_GLOBAL_CH_EN       (APE_ADMA_BASE + 0xC08)
+#define ADMA_GLOBAL_CMD         (APE_ADMA_OFF + 0xC00)
+#define ADMA_GLOBAL_SOFT_RST    (APE_ADMA_OFF + 0xC04)
+#define ADMA_GLOBAL_CH_EN       (APE_ADMA_OFF + 0xC08)
 
-#define ADMA_CH0_CMD            (APE_ADMA_BASE + 0x00)  /* 1 = run, 0 = stop      */
-#define ADMA_CH0_STATUS         (APE_ADMA_BASE + 0x0C)  /* bit0 = busy            */
-#define ADMA_CH0_INT_STATUS     (APE_ADMA_BASE + 0x10)
-#define ADMA_CH0_INT_CLEAR      (APE_ADMA_BASE + 0x1C)
-#define ADMA_CH0_CFG_A          (APE_ADMA_BASE + 0x24)  /* (ch+1)<<28 | 0x4202   */
-#define ADMA_CH0_CFG_B          (APE_ADMA_BASE + 0x28)  /* (nbuf-1)<<28 | 0x400001 */
-#define ADMA_CH0_CFG_C          (APE_ADMA_BASE + 0x2C)  /* 0x300                  */
-#define ADMA_CH0_SRC            (APE_ADMA_BASE + 0x34)  /* DRAM source address    */
-#define ADMA_CH0_EN             (APE_ADMA_BASE + 0x3C)
-#define ADMA_CH0_LEN            (APE_ADMA_BASE + 0x44)  /* ring half length, bytes */
-#define ADMA_CH0_HALF           (APE_ADMA_BASE + 0x54)  /* bit0: half being played (0=A, 1=B) */
+#define ADMA_CH0_CMD            (APE_ADMA_OFF + 0x00)  /* 1 = run, 0 = stop      */
+#define ADMA_CH0_STATUS         (APE_ADMA_OFF + 0x0C)  /* bit0 = busy            */
+#define ADMA_CH0_INT_STATUS     (APE_ADMA_OFF + 0x10)
+#define ADMA_CH0_INT_CLEAR      (APE_ADMA_OFF + 0x1C)
+#define ADMA_CH0_CFG_A          (APE_ADMA_OFF + 0x24)  /* (ch+1)<<28 | 0x4202   */
+#define ADMA_CH0_CFG_B          (APE_ADMA_OFF + 0x28)  /* (nbuf-1)<<28 | 0x400001 */
+#define ADMA_CH0_CFG_C          (APE_ADMA_OFF + 0x2C)  /* 0x300                  */
+#define ADMA_CH0_SRC            (APE_ADMA_OFF + 0x34)  /* DRAM source address    */
+#define ADMA_CH0_EN             (APE_ADMA_OFF + 0x3C)
+#define ADMA_CH0_LEN            (APE_ADMA_OFF + 0x44)  /* ring half length, bytes */
+#define ADMA_CH0_HALF           (APE_ADMA_OFF + 0x54)  /* bit0: half being played (0=A, 1=B) */
 
 #define ADMA_CFG_A_VAL          0x00004202u
 #define ADMA_CFG_B_VAL          0x00400001u
@@ -100,7 +102,7 @@ typedef struct {
 
 static const i2s_port_t kI2sPorts[] = {
     /* Realtel ALC5639 Audio IC*/
-    { "I2S1/DAP1", APE_I2S1_BASE, AXBAR_I2S1_RX,  CLK_RST_CONTROLLER_CLK_SOURCE_I2S1, PMX_DAP1_FS, PMX_DAP1_DIN, PMX_DAP1_DOUT, PMX_DAP1_SCLK },
+    { "I2S1/DAP1", APE_I2S1_OFF, AXBAR_I2S1_RX,  CLK_RST_CONTROLLER_CLK_SOURCE_I2S1, PMX_DAP1_FS, PMX_DAP1_DIN, PMX_DAP1_DOUT, PMX_DAP1_SCLK },
 };
 
 #undef I2S_CG
