@@ -2385,10 +2385,10 @@ static void _create_tab_options_advanced(lv_theme_t *th, lv_obj_t *parent)
 	lv_ddlist_set_draw_arrow(ddlist_sd, true);
 	lv_ddlist_set_options(ddlist_sd,
 		"Do not override (Default)   \n"
-		"SDR125   \n"
-		"SDR142   \n"
-		"SDR166   \n"
-		"SDR200   \n"
+		// "SDR125   \n"
+		// "SDR142   \n"
+		// "SDR166   \n"
+		// "SDR200   \n"
 		"DDR208   ");
 
 	u32 sd_sel = 0;
