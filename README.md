@@ -7,9 +7,6 @@ It contains:
  - Docked support
  - Bluetooth support
  - Seamless UX
- - Audio
-   - Properly configure ALC5639 audio ic, with ADMA driver
-   - WAV playback supported inside the file manager
  
 # hekate - Nyx
 
