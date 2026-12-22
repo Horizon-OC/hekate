@@ -7,8 +7,6 @@ It contains:
  - Docked support
  - Bluetooth support
  - Seamless UX
- - SDMMC overclock support for resiliant cards (SDR125/SDR142/SDR166/SDR200 custom)
-   - in my testing my sd express card, SDR200 seems to be the limit
  - Audio
    - Properly configure ALC5639 audio ic, with ADMA driver
    - WAV playback supported inside the file manager
