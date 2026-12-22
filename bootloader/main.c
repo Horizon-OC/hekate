@@ -786,8 +786,6 @@ static void _auto_launch()
 						h_cfg.bootprotect = atoi(kv->val);
 					else if (!strcmp("display_refresh_rate", kv->key))
 						h_cfg.display_refresh_rate = atoi(kv->val);
-					else if (!strcmp("sdoverclock", kv->key))
-						h_cfg.sd_overclock = atoi(kv->val);
 				}
 				boot_entry_id++;
 
@@ -828,17 +826,6 @@ static void _auto_launch()
 			if (cfg_sec)
 				break;
 			boot_entry_id++;
-		}
-	}
-
-	{
-		u32 _prev_sd_mode = sd_get_mode();
-		sd_set_oc_mode(h_cfg.sd_overclock);
-		if (sd_get_mode() != _prev_sd_mode)
-		{
-			sd_unmount();
-			sd_end();
-			sd_mount();
 		}
 	}
 
